@@ -218,7 +218,7 @@ class WorkspaceIndexManager {
     return path.join(root, this.getPipelineScriptName(vscode.Uri.file(root)));
   }
 
-  getPipelineRootForUri(uri) {
+  getPipelineRootForUri(uri, { requireUnique = false } = {}) {
     if (this.disposed || !uri || uri.scheme !== "file") {
       return null;
     }
@@ -228,7 +228,9 @@ class WorkspaceIndexManager {
       return nearest;
     }
     // Shared sources may live outside the directory containing _targets.R.
-    return [...this.getDependentRoots(uri.fsPath)].filter((root) => this.isActiveRoot(root)).sort()[0] || null;
+    const roots = [...this.getDependentRoots(uri.fsPath)].filter((root) => this.isActiveRoot(root));
+    if (requireUnique && roots.length > 1) return null;
+    return roots.sort()[0] || null;
   }
 
   async getIndexForUri(uri) {

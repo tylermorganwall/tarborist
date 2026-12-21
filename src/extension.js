@@ -9,6 +9,7 @@ const { TargetHeatmapController } = require("./decorations/targetHeatmap");
 const { WorkspaceIndexManager } = require("./index/workspaceIndex");
 const { organizePipelineText } = require("./organizePipeline");
 const { TargetCompletionProvider } = require("./providers/completionProvider");
+const { registerConsoleLinkProvider } = require("./providers/consoleLinkProvider");
 const { TargetDefinitionProvider } = require("./providers/definitionProvider");
 const { TargetDocumentSymbolProvider } = require("./providers/documentSymbolProvider");
 const { TargetDocumentLinkProvider } = require("./providers/documentLinkProvider");
@@ -643,6 +644,7 @@ async function activate(context) {
   const graphPanel = registerPipelineGraphCommand(context, indexManager, outputChannel,
     typeof tryAcquirePositronApi === "function" ? tryAcquirePositronApi : undefined);
   registerTargetNavigation(context, indexManager, outputChannel);
+  registerConsoleLinkProvider(context, indexManager, tryAcquirePositronApi?.());
 
   // Hover links and quick-picks hand back file/range payloads to these commands.
   context.subscriptions.push(vscode.commands.registerCommand("tarborist.openLocation", async (payload) => {

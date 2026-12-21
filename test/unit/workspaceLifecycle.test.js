@@ -246,6 +246,7 @@ test("shared and initially missing imports refresh all owning roots", async (t) 
   assert.ok(w.manager.indices.get(a).targets.has("alpha"));
   assert.ok(w.manager.indices.get(b).targets.has("alpha"));
   assert.equal(w.manager.getPipelineRootForUri(uri(shared)), a);
+  assert.equal(w.manager.getPipelineRootForUri(uri(shared), { requireUnique: true }), null);
 });
 
 test("Quarto file and directory dependencies are tracked, including new documents", async (t) => {

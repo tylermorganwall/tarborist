@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Click indexed target names in the Positron R Console to open their definitions or `tar_map()` calls on builds with the Console link provider API.
+
 ## 0.24.0
 
 - Add **Follow active targets** under **Graph appearance**. The graph pans and zooms to frame live running or dispatched targets and target-read highlights with a cubic ease-in-out tween. Manual navigation pauses following until the active set changes; reduced-motion mode skips the tween.

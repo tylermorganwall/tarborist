@@ -54,6 +54,7 @@ diagnostic on the unresolved expression.
 - Shows an interactive dependency graph with source-defined subpipelines grouped into nested clusters
 - Adds cycle diagnostics for statically detected cycles
 - Provides target-aware hover, Go to Definition, Ctrl-click navigation, and import document links
+- Links target names in [Positron R Console output](#positron-r-console-links) to their source definitions on supported builds
 - Adds a Positron-only `Targets: tar_load Here` command that loads the target under the cursor or selection into `.GlobalEnv` through the active R console
 - Provides target-aware autocomplete only in valid target/factory command and pattern regions, including unsaved in-progress edits inside those regions
 - Uses the full statically available target universe for hover and autocomplete, even when helpers such as `tar_select_targets()` trim the final pipeline
@@ -280,6 +281,24 @@ required. Layout runs in a worker to keep the interface responsive.
 3. Use completions inside target/factory commands and patterns to add upstream targets without creating obvious cycles, even when the final pipeline is filtered through helpers such as `tar_select_targets()`.
 4. In Positron, use `Targets: tar_load Here` to load the hovered/selected target into `.GlobalEnv` from a valid target region without pasting the helper code into the console history.
 5. Read diagnostics when a static cycle or unresolved pipeline fragment is detected.
+
+## Positron R Console links
+
+In Positron builds with the [Console link provider API](https://github.com/posit-dev/positron/pull/17949),
+run `targets::tar_make()` as usual. Hover over a target name in the output to
+underline it, then click to open its definition. Generated targets open the
+corresponding `tar_map()` call. You can try this in `examples/demo_pipeline`
+without running the pipeline by entering `cat("raw_data report_penguins_adelie\n")`
+in the R Console.
+
+With multiple pipelines open, make a file from the intended pipeline active
+before hovering. Tarborist remembers the first pipeline that supplies a link
+for each R session. If it cannot tell which pipeline to use, it skips the link.
+
+Positron requests links for standard output, standard error, and output
+messages. It skips structured errors, tracebacks, and lines longer than 4,096
+UTF-16 code units. Editor navigation still works in VS Code and Positron
+builds without this API.
 
 ## Positron command
 
