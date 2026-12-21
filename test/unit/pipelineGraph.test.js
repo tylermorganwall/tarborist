@@ -242,7 +242,9 @@ list(tar_target(x, 1), tar_target(y, 2), tar_target(z, 3), tar_target(w, 4))
   index.targetsProgress.set("w", "canceled");
   const graph = buildGroupedPipelineGraph(index);
   assert.deepEqual(graph.nodes.map((node) => node.status), ["built", "last_error", "last_warning", "canceled"]);
-  assert.match(buildGraphDot(graph), /not current freshness/);
+  const dot = buildGraphDot(graph);
+  assert.match(dot, /Previously built/);
+  assert.doesNotMatch(dot, /up.to.date/i);
 }));
 
 test("nondefault scripts keep their actual root path", () => withIndex("list(tar_target(x, 1))", (index, root) => {

@@ -25,8 +25,8 @@ function resolveRelativePath(fromFile, candidate) {
   return normalizeFile(path.resolve(path.dirname(fromFile), candidate));
 }
 
-function findNearestTargetsRoot(fromFile, workspaceRoot) {
-  // Anchor analysis to the closest enclosing _targets.R so nested files are
+function findNearestTargetsRoot(fromFile, workspaceRoot, scriptName = "_targets.R") {
+  // Anchor analysis to the closest enclosing pipeline script so nested files are
   // indexed against the right pipeline.
   if (!fromFile || !workspaceRoot) {
     return null;
@@ -36,7 +36,7 @@ function findNearestTargetsRoot(fromFile, workspaceRoot) {
   let currentDir = normalizeFile(path.dirname(fromFile));
 
   while (isPathInside(currentDir, normalizedWorkspaceRoot)) {
-    const candidate = path.join(currentDir, "_targets.R");
+    const candidate = path.join(currentDir, scriptName);
     if (pathExists(candidate)) {
       return currentDir;
     }

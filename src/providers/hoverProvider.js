@@ -604,8 +604,19 @@ function buildTargetHover(index, root, target, invalidationState = null) {
   const downstreamSummaryValue = buildDownstreamSummaryValue(index, root, target.name, directDownstreamTargets, furtherDownstreamTargets);
   const targetHeaderLink = commandLinkForTarget(target) || `\`${target.name}\``;
 
+  const headerIcon = target.generated && target.generator ? "$(symbol-array) Generated target" : "$(symbol-field) Target";
+  markdown.appendMarkdown(`### ${headerIcon} ${targetHeaderLink}\n\n`);
+  if (target.description) {
+    markdown.appendText(target.description);
+    markdown.appendMarkdown("\n\n");
+  }
+  if (target.outputClass) {
+    markdown.appendMarkdown("**Output class:** ");
+    markdown.appendText(target.outputClass);
+    markdown.appendMarkdown("\n\n");
+  }
+
   if (target.generated && target.generator) {
-    markdown.appendMarkdown(`### $(symbol-array) Generated target ${targetHeaderLink}\n\n`);
     appendInfoSection(markdown);
     appendFieldRows(markdown, [
       {
@@ -633,7 +644,6 @@ function buildTargetHover(index, root, target, invalidationState = null) {
     appendMetaDetails(markdown, index, target);
     markdown.appendMarkdown(`\n**Bindings**\n${formatBindings(target.generator.bindings)}\n`);
   } else {
-    markdown.appendMarkdown(`### $(symbol-field) Target ${targetHeaderLink}\n\n`);
     appendInfoSection(markdown);
     appendFieldRows(markdown, [
       {

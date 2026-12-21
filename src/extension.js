@@ -640,7 +640,8 @@ async function activate(context) {
   registerTarLoadHereCommand(context, indexManager);
   registerExecuteInPlaceCommand(context, indexManager);
   registerOrganizePipelineCommand(context, indexManager, targetHeatmapController);
-  registerPipelineGraphCommand(context, indexManager, outputChannel);
+  const graphPanel = registerPipelineGraphCommand(context, indexManager, outputChannel,
+    typeof tryAcquirePositronApi === "function" ? tryAcquirePositronApi : undefined);
   registerTargetNavigation(context, indexManager, outputChannel);
 
   // Hover links and quick-picks hand back file/range payloads to these commands.
@@ -788,6 +789,13 @@ async function activate(context) {
   await updateTarLoadHereContext(indexManager);
   await updateExecuteInPlaceContext(indexManager);
   await targetHeatmapController.refreshVisibleEditors();
+  return {
+    setTargetReadHighlights: (folder, names) => graphPanel.setTargetReadHighlights(folder, names),
+    setPipelineRunActivity: (folder, runId, active) => graphPanel.setPipelineRunActivity(folder, runId, active),
+    setPipelineProgress: (folder, runId, update) => graphPanel.setPipelineProgress(folder, runId, update),
+    setGoalTurnStatus: (folder, turnId, status) => graphPanel.setGoalTurnStatus(folder, turnId, status),
+    setCommandActivity: (folder, runId, update, keepVisible) => graphPanel.setCommandActivity(folder, runId, update, keepVisible)
+  };
 }
 
 function deactivate() {

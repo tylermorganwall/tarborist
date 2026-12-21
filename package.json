@@ -5,7 +5,7 @@
   "description": "Static analysis for navigating and debugging complex R targets pipelines",
   "icon": "tarborist.png",
   "license": "GPL-3.0-or-later",
-  "version": "0.19.0",
+  "version": "0.24.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/tylermorganwall/tarborist.git"
@@ -30,6 +30,13 @@
     "configuration": {
       "title": "tarborist",
       "properties": {
+        "tarborist.pipelineScript": {
+          "type": "string",
+          "scope": "resource",
+          "default": "_targets.R",
+          "pattern": "^[A-Za-z0-9_. -]+\\.[Rr]$",
+          "markdownDescription": "Filename of the targets pipeline script for this workspace folder, for example `_targets_daily.R`. Enter a filename, not a path. This selects the active pipeline script name for this folder and its nested pipelines; it does not change where targets stores results."
+        },
         "tarborist.additionalSingleTargetFactories": {
           "type": "array",
           "default": [],

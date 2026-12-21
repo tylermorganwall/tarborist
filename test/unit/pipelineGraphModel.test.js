@@ -198,7 +198,8 @@ test("unknown selections and malformed edges fail instead of exporting a mislead
 test("filtered DOT and SVG contain the exact visible topology with no unrelated targets", async () => {
   const filtered = filterGraphUpstream(exampleGraph(), "fit");
   const dot = buildGraphDot(filtered, { legend: false });
-  assert.match(dot, /Upstream of fit/);
+  assert.deepEqual(filtered.upstreamTargets, ["fit"]);
+  assert.doesNotMatch(dot, /Upstream of/);
   assert.doesNotMatch(dot, /unrelated_target|downstream_target|side_target|isolated|unrelated_pipeline|side_pipeline/);
   assert.equal((dot.match(/id="node_n\d+"/g) || []).length, 4);
   assert.equal((dot.match(/n\d+ -> n\d+;/g) || []).length, 4);
@@ -214,7 +215,8 @@ test("filtered DOT and SVG contain the exact visible topology with no unrelated 
 test("multi-target DOT and SVG export the union and identify every selected target", async () => {
   const filtered = filterGraphUpstream(exampleGraph(), ["left", "right", "isolated"]);
   const dot = buildGraphDot(filtered, { legend: false });
-  assert.match(dot, /Upstream of 3 targets\\nleft\\nright\\nisolated/);
+  assert.deepEqual(filtered.upstreamTargets, ["left", "right", "isolated"]);
+  assert.doesNotMatch(dot, /Upstream of/);
   assert.doesNotMatch(dot, /unrelated_target|downstream_target|side_target|label="fit"|unrelated_pipeline|side_pipeline/);
   assert.equal((dot.match(/id="node_n\d+"/g) || []).length, 4);
   assert.equal((dot.match(/n\d+ -> n\d+;/g) || []).length, 2);
@@ -227,13 +229,13 @@ test("multi-target DOT and SVG export the union and identify every selected targ
   assert.doesNotMatch(result.output, /unrelated_target|downstream_target|side_target|>fit</);
 });
 
-test("many selected targets use a compact caption with the complete focus metadata", () => {
+test("many selected targets retain focus metadata without a graph caption", () => {
   const original = exampleGraph();
   const selected = original.nodes.map((node) => node.name);
   const filtered = filterGraphUpstream(original, selected);
   const dot = buildGraphDot(filtered);
   assert.deepEqual(filtered.upstreamTargets, selected);
-  assert.match(dot, /Upstream of 8 targets\\nunrelated_target\\nraw\\nleft\\nright\\nand 4 more selected targets/);
+  assert.doesNotMatch(dot, /Upstream of/);
 });
 
 test("the same graph model runs in a browser without Node globals", () => {
@@ -413,7 +415,8 @@ test("column reflow changes geometry rather than text size and preserves pins an
       if (direction === "LR" && count === 1) {
         const originalBox = originalObjects.get("cluster_g1").bb.split(",").map(Number);
         assert.ok(boxes[1][2] - boxes[1][0] < (originalBox[2] - originalBox[0]) * 0.5);
-        assert.ok(boxes[1][3] - boxes[1][1] > originalBox[3] - originalBox[1]);
+        const yPositions = members.map((node) => objects.get(node.id).pos.split(",")[1]);
+        assert.equal(new Set(yPositions).size, members.length);
       }
       assert.deepEqual([...dot.matchAll(/^\s+(n\d+) -> (n\d+)(?: \[constraint=false\])?;/gm)].map((match) => [match[1], match[2]]),
         graph.edges.map((edge) => [edge.from, edge.to]));

@@ -19,6 +19,26 @@ As `targets` pipelines grow, it becomes harder to answer simple questions quickl
 
 `tarborist` builds a static index of your pipeline from `_targets.R` and imported files so you can inspect structure without executing arbitrary user code.
 
+### Alternate pipeline script
+
+In Positron's **Workspace Settings**, search for **tarborist: Pipeline Script**.
+Enter a filename such as `_targets_daily.R`, or add this to `.vscode/settings.json`:
+
+```json
+{
+  "tarborist.pipelineScript": "_targets_daily.R"
+}
+```
+
+This selects one script name per workspace folder and its nested pipelines. Leave
+it at `_targets.R` for the standard name. This is an indexing setting only: it does
+not change the script or store used by `targets` commands in R.
+
+For `tar_quarto()`, tarborist can follow paths built from static string assignments
+and simple calls such as `file.path(report_dir, "summary.qmd")`. If the path is
+omitted, it scans the pipeline directory. Paths computed at run time still show a
+diagnostic on the unresolved expression.
+
 ## What tarborist does today
 
 - Parses `_targets.R` and imported files with Tree-sitter
@@ -91,8 +111,11 @@ list(targets_inputs, targets_analysis, NULL)
 ```
 
 No naming prefix is required. The group names come from list definitions,
-and the arrows still connect individual targets across subpipelines.
+and the arrows still connect individual targets across subpipelines. Open **?** next to the zoom controls for graph status, layout, and navigation help.
 
+- **Flow dots** show the direction from each input to the target that depends on it. Toggle them off to pause the motion; reduced-motion preferences also turn them off.
+- In Positron or VS Code, turn on **Live refresh** to rescan the pipeline every 10 seconds while the graph is visible. It includes unsaved editor changes and updates the graph when the static analysis changes, without running targets. Your selection, filters, and zoom are kept when possible.
+- In **Graph appearance**, turn on **Follow active targets** to frame running or dispatched targets and highlighted target reads together. Dragging, zooming or using Fit pauses following until the activity changes. If no targets are active, the view stays put.
 - Drag to pan, scroll to zoom, and use **Fit** to see the whole graph.
 - Search by target name or focus on a subpipeline.
 - Select a target to inspect its command and direct dependencies/dependents.
@@ -141,9 +164,45 @@ list remain ungrouped. A duplicate target appearing in conflicting groups is
 shown once in their nearest common group with a diagnostic.
 
 The editor view is a static preview. It does not evaluate R setup code or run
-target commands. Unsupported dynamic construction remains subject to the
+target commands. Empty `list()` values contribute no targets. For a runtime
+`if` with an empty alternative, the preview shows targets the nonempty branch
+could add; it does not run checks such as `Sys.which("quarto")`.
+Unsupported dynamic construction remains subject to the
 index's existing partial-analysis diagnostics. Build colors describe the last
 recorded build, not whether a target is currently up to date.
+
+### Live progress and object types
+
+The top notch shows **Running** while a verified local coordinator has active
+dispatches in `_targets/meta/progress`. Active targets pulse (unless reduced
+motion is enabled). Downstream links waiting on unfinished work are grey and
+have no flow dots. A dispatch may be queued rather than executing on a worker.
+Monitoring checks every few seconds while the graph is visible, independently
+of **Live refresh**, which rescans the source. Exported HTML shows **Snapshot**.
+
+Use the native `description` argument to explain a target's purpose. An optional
+first line can declare the intended R class, for example
+`description = "Output class: tbl_df\nKeeps one row per contract for monthly totals."`.
+Everything after the class line is freeform. The description appears before
+other details in the editor hover and in the graph.
+
+Outgoing links show a badge for a declared, recorded, or statically inferred
+class. Unknown classes have no badge. A declaration takes precedence, and
+tarborist warns when it differs from a recorded or inferred class. Known
+constructors can be inferred; arbitrary functions typically cannot.
+For actual types, select **Record types** in the graph toolbar in a trusted
+Positron workspace, then choose the completed targets to inspect. This loads
+selected stored objects into R; it does not rerun the pipeline. You can also
+record types manually in R:
+
+```r
+source("r/object_types.R") # path to this helper in tarborist's source tree
+tarborist_record_object_types(c("clean_data", "fit"))
+```
+
+The helper loads the selected, completed local non-branching targets into R,
+so choose objects that fit in memory. The editor reads only the small type
+table and uses recorded types only while their stored data hashes still match.
 
 ### R helper
 
@@ -182,7 +241,7 @@ network, Tree-sitter contributes group membership and source locations; the
 network owns the node set, dependencies, and statuses. Targets that cannot be
 matched to a statically resolved definition remain ungrouped.
 
-See [the helper guide](docs/grouped-pipelines.md) for all options.
+See [the helper guide](https://github.com/tylermorganwall/tarborist/blob/HEAD/docs/grouped-pipelines.md) for all options.
 
 ### Command line and shareable HTML
 
@@ -266,3 +325,19 @@ npm install
 npm test
 ./node_modules/.bin/vsce package
 ```
+
+## Extension API: target-read highlights
+
+Another Positron or VS Code extension can highlight target reads in a Tarborist graph in the same window. Pass the absolute host path of the graph's workspace and the exact names of the targets. Unmatched names have no effect. Each call replaces the previous highlight set; pass an empty array to clear it.
+
+```js
+const tarborist = vscode.extensions.getExtension("tylermorganwall.tarborist");
+if (tarborist) {
+  const api = await tarborist.activate();
+  api.setTargetReadHighlights(workspaceFolder.uri.fsPath, ["example_target"]);
+  // When the indicators should disappear:
+  api.setTargetReadHighlights(workspaceFolder.uri.fsPath, []);
+}
+```
+
+This is an extension-host API, not an R function. Highlighting does not execute R or read target values.
