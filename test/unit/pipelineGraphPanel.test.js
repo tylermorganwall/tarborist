@@ -157,6 +157,10 @@ function loadPanelHarness(
     },
     workspace: {
       isTrusted: true,
+      getWorkspaceFolder(file) {
+        const workspaceRoot = manager.getPipelineRootForUri(file);
+        return workspaceRoot ? { uri: uri(workspaceRoot), name: path.basename(workspaceRoot), index: 0 } : undefined;
+      },
       async openTextDocument(value) { state.documents.push(value); return { uri: value }; },
       fs: { async writeFile(value, bytes) { state.writes.push({ uri: value, content: Buffer.from(bytes).toString("utf8") }); } }
     }
@@ -321,6 +325,7 @@ test("refresh updates the page and export messages use the stored graph and chos
   await h.controller.open();
   const panel = h.state.panels[0];
   h.manager.indices.set(h.root, createIndex("refreshed"));
+  h.manager.getPipelineScript = () => path.resolve(__dirname, "../fixtures/direct/_targets.R");
   await panel.post({ type: "refresh", root: "/unrelated" });
   assert.deepEqual(h.state.refreshes, [h.root, h.root]);
   assert.match(panel.webview.html, /"name":"refreshed"/);

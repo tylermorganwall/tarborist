@@ -9,6 +9,7 @@ const vscode = require("vscode");
 const { buildStaticWorkspaceIndex } = require("./pipelineResolver");
 const { getParserStatistics, runParserOperation } = require("../parser/treeSitter");
 const { findNearestTargetsRoot, isPathInside, normalizeFile, relativeFile } = require("../util/paths");
+const { readObjectTypes, targetOutputClass } = require("./objectTypes");
 const { readTargetsMeta, readTargetsProgress } = require("./targetsMeta");
 const { toVsCodeDiagnostic } = require("../util/vscode");
 
@@ -159,7 +160,8 @@ class WorkspaceIndexManager {
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => {
       const affectsTargetFactories = event.affectsConfiguration("tarborist.additionalSingleTargetFactories");
       const affectsTimeZone = event.affectsConfiguration("tarborist.timeZone");
-      if (!affectsTargetFactories && !affectsTimeZone) {
+      const affectsPipelineScript = event.affectsConfiguration("tarborist.pipelineScript");
+      if (!affectsTargetFactories && !affectsTimeZone && !affectsPipelineScript) {
         return;
       }
 
@@ -204,12 +206,24 @@ class WorkspaceIndexManager {
     return folder ? normalizeFile(folder.uri.fsPath) : null;
   }
 
+  getPipelineScriptName(uri) {
+    const name = vscode.workspace.getConfiguration("tarborist", uri).get("pipelineScript", "_targets.R");
+    // A literal basename keeps discovery inside the workspace and out of glob syntax.
+    return typeof name === "string" && /^[A-Za-z0-9_. -]+\.[Rr]$/.test(name)
+      ? name
+      : "_targets.R";
+  }
+
+  getPipelineScript(root) {
+    return path.join(root, this.getPipelineScriptName(vscode.Uri.file(root)));
+  }
+
   getPipelineRootForUri(uri) {
     if (this.disposed || !uri || uri.scheme !== "file") {
       return null;
     }
     const workspaceRoot = this.getWorkspaceRoot(uri);
-    const nearest = workspaceRoot && findNearestTargetsRoot(uri.fsPath, workspaceRoot);
+    const nearest = workspaceRoot && findNearestTargetsRoot(uri.fsPath, workspaceRoot, this.getPipelineScriptName(uri));
     if (nearest) {
       return nearest;
     }
@@ -229,16 +243,17 @@ class WorkspaceIndexManager {
     if (this.refreshPromises.has(pipelineRoot)) {
       await this.refreshPromises.get(pipelineRoot);
     } else if (this.dirtyRoots.has(pipelineRoot)
+      || (this.indices.has(pipelineRoot) && this.indices.get(pipelineRoot).rootFile !== this.getPipelineScript(pipelineRoot))
       || ((!this.indices.has(pipelineRoot) || this.failures.has(pipelineRoot))
         && Date.now() >= (this.failures.get(pipelineRoot)?.retryAt || 0))) {
       await this.refreshWorkspace(pipelineRoot);
     }
     const index = this.indices.get(pipelineRoot);
-    return index && !index.stale ? index : null;
+    return index && !index.stale && index.rootFile === this.getPipelineScript(pipelineRoot) ? index : null;
   }
 
   isIndexCurrent(index) {
-    if (!index || index.stale) {
+    if (!index || index.stale || index.rootFile !== this.getPipelineScript(index.workspaceRoot)) {
       return false;
     }
     for (const document of vscode.workspace.textDocuments || []) {
@@ -337,9 +352,12 @@ class WorkspaceIndexManager {
       return;
     }
     const roots = new Set([...this.indices.keys(), ...this.dependenciesByRoot.keys(), ...this.refreshPromises.keys(), ...this.pendingRefreshes.keys()]);
+    const scriptNames = new Set();
     for (const folder of vscode.workspace.workspaceFolders || []) {
       const root = normalizeFile(folder.uri.fsPath);
-      if (fs.existsSync(path.join(root, "_targets.R"))) {
+      const script = this.getPipelineScript(root);
+      scriptNames.add(path.basename(script));
+      if (fs.existsSync(script)) {
         roots.add(root);
       }
     }
@@ -352,9 +370,13 @@ class WorkspaceIndexManager {
     }
     if (vscode.workspace.findFiles) {
       try {
-        const files = await vscode.workspace.findFiles("**/_targets.R", "**/{.git,node_modules,renv,.venv,_targets}/**");
-        for (const uri of files) {
-          roots.add(normalizeFile(path.dirname(uri.fsPath)));
+        for (const name of scriptNames) {
+          const files = await vscode.workspace.findFiles(`**/${name}`, "**/{.git,node_modules,renv,.venv,_targets}/**");
+          for (const uri of files) {
+            if (path.basename(uri.fsPath) === this.getPipelineScriptName(uri)) {
+              roots.add(normalizeFile(path.dirname(uri.fsPath)));
+            }
+          }
         }
       } catch (error) {
         this.logFailure("Could not discover additional pipelines", error);
@@ -375,7 +397,7 @@ class WorkspaceIndexManager {
   }
 
   isActiveRoot(root) {
-    const file = path.join(root, "_targets.R");
+    const file = this.getPipelineScript(root);
     return !this.disposed && Boolean(this.getWorkspaceRoot(vscode.Uri.file(file))) && fs.existsSync(file);
   }
 
@@ -470,7 +492,7 @@ class WorkspaceIndexManager {
     }
     // Root deletion cannot be discovered by walking the filesystem afterward.
     const deletedRoot = normalizeFile(path.dirname(file));
-    if (path.basename(file) === "_targets.R" && !fs.existsSync(file)) {
+    if (file === this.getPipelineScript(deletedRoot) && !fs.existsSync(file)) {
       roots.add(deletedRoot);
     }
     for (const root of roots) {
@@ -535,7 +557,8 @@ class WorkspaceIndexManager {
           mode = { metadataOnly: Boolean(mode.metadataOnly && queued.metadataOnly) };
         }
         this.refreshAgain.delete(root);
-        const dependencies = new Set([path.join(root, "_targets.R")]);
+        const script = this.getPipelineScript(root);
+        const dependencies = new Set([script]);
         const started = Date.now();
         const before = getParserStatistics();
         try {
@@ -544,7 +567,7 @@ class WorkspaceIndexManager {
             return null;
           }
           const previous = this.indices.get(root);
-          const metadataOnly = Boolean(mode.metadataOnly && previous && !previous.stale && !this.dirtyRoots.has(root));
+          const metadataOnly = Boolean(mode.metadataOnly && previous && previous.rootFile === script && !previous.stale && !this.dirtyRoots.has(root));
           if (metadataOnly) {
             const targets = previous.completionTargets || previous.targets;
             result = {
@@ -561,6 +584,7 @@ class WorkspaceIndexManager {
                 ...this.getResolverOptions(),
                 onDependency: (file) => dependencies.add(file),
                 readFile: (file) => this.readFile(file),
+                script,
                 workspaceRoot: root
               });
             }, {
@@ -575,12 +599,16 @@ class WorkspaceIndexManager {
             this.removeRoot(root);
             return null;
           }
+          if (script !== this.getPipelineScript(root)) {
+            mode = { metadataOnly: false };
+            continue;
+          }
           this.dirtyRoots.delete(root);
           this.failures.delete(root);
           this.updateDependencies(root, result.dependencyPaths || dependencies);
           this.indices.set(root, result);
           this.applyDiagnostics(root, result);
-          this.indexRefreshEmitter.fire({ index: result, root });
+          this.indexRefreshEmitter.fire({ index: result, root, metadataOnly });
           this.logIndexSummary(root, result);
           if (this.outputChannel) {
             const after = getParserStatistics();
@@ -603,7 +631,7 @@ class WorkspaceIndexManager {
           this.logFailure(`Failed to index ${root}`, error, {
             node: process.version,
             platform: `${process.platform} ${process.arch}`,
-            rootFile: path.join(root, "_targets.R"),
+            rootFile: script,
             vscode: vscode.version,
             ...this.getOpenDocumentDebugDetails(root)
           });
@@ -638,6 +666,16 @@ class WorkspaceIndexManager {
     this.diagnosticsByWorkspace.set(root, new Map(
       [...index.files].map(([file, record]) => [file, record.diagnostics || []])
     ));
+    const recordedTypes = readObjectTypes(root, index.targetsMeta);
+    const records = this.diagnosticsByWorkspace.get(root);
+    for (const target of (index.targets || new Map()).values()) {
+      if (!target.outputClass) continue;
+      const { classWarning } = targetOutputClass(target, recordedTypes.get(target.name));
+      if (!classWarning || !records.has(target.file)) continue;
+      records.set(target.file, [...records.get(target.file), {
+        range: target.nameRange, severity: "warning", message: classWarning
+      }]);
+    }
     for (const file of new Set([...previousFiles, ...nextFiles])) {
       const combined = new Map();
       for (const records of this.diagnosticsByWorkspace.values()) {

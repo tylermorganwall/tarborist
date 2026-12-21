@@ -27,7 +27,7 @@ test("pipeline metadata remains inert JSON even with HTML-like names and command
   assert.ok(!html.includes('<svg onload'));
   assert.ok(!html.includes('<img src=x>'));
   const payload = html.match(/<script id="pipeline-data"[^>]*>(.*?)<\/script>/s)[1];
-  assert.deepEqual(JSON.parse(payload), { graph, viewGraph: graph, dot: "digraph { n0; }", renderOptions: {}, widthInfo: null });
+  assert.deepEqual(JSON.parse(payload), { graph, viewGraph: graph, dot: "digraph { n0; }", renderOptions: {}, widthInfo: null, liveRefresh: false, viewRevision: 0 });
   assert.match(html, /default-src &#39;none&#39;/);
   assert.match(html, /connect-src &#39;none&#39;/);
   assert.match(html, /nonce="example-nonce"/);
@@ -61,6 +61,7 @@ test("standalone documents contain nonce-protected inline assets and portable gr
   assert.match(html, /Shift-click to add or remove targets/);
   assert.match(html, /id="show-all"/);
   assert.match(html, /id="flow-direction"/);
+  assert.match(html, /id="follow-activity" type="checkbox"/);
   assert.match(html, /id="group-details"/);
   assert.match(html, /id="pin-start"/);
   assert.match(html, /id="pin-end"/);

@@ -83,7 +83,7 @@ async function openTargetDefinition(indexManager, name, { pipelineRoot, pipeline
   // Look up the root file from our index, never from the external URI. The
   // manager waits for dirty/pending work and reads unsaved editor buffers.
   const knownIndex = indexManager.indices.get(root);
-  const rootFile = knownIndex?.rootFile || path.join(root, "_targets.R");
+  const rootFile = indexManager.getPipelineScript?.(root) || knownIndex?.rootFile || path.join(root, "_targets.R");
   if (comparablePath(path.dirname(rootFile)) !== comparablePath(root)) {
     return false;
   }

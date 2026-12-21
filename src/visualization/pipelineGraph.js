@@ -3,6 +3,7 @@
 const path = require("path");
 const { buildGraphDot, filterGraphUpstream, validateGraphLayout } = require("../../media/pipelineGraphModel");
 const { getTargetLocation } = require("../targetLocation");
+const { readObjectTypes, targetOutputClass } = require("../index/objectTypes");
 
 /**
  * Convert a completed static index into serializable graph and group data.
@@ -155,6 +156,8 @@ function buildGroupedPipelineGraph(index, options = {}) {
     }
   }
 
+  const workspaceRoot = index.workspaceRoot || path.dirname(index.rootFile);
+  const recordedTypes = network ? new Map() : readObjectTypes(workspaceRoot, index.targetsMeta);
   const excluded = new Set(exclude);
   const nodes = [];
   for (const vertex of vertices) {
@@ -214,6 +217,16 @@ function buildGroupedPipelineGraph(index, options = {}) {
       }
     }
     const location = target ? getTargetLocation(target) : null;
+    const detectedClass = targetOutputClass(target, recordedTypes.get(vertex.name));
+    if (detectedClass.classWarning && location?.range) {
+      diagnostics.push({
+        file: location.file,
+        line: location.range.start.line + 1,
+        character: location.range.start.character + 1,
+        severity: "warning",
+        message: detectedClass.classWarning
+      });
+    }
     nodes.push({
       id: `n${nodes.length}`,
       name: vertex.name,
@@ -223,6 +236,8 @@ function buildGroupedPipelineGraph(index, options = {}) {
       line: location?.range ? location.range.start.line + 1 : null,
       character: location?.range ? location.range.start.character + 1 : null,
       command,
+      ...(target?.description ? { description: target.description } : {}),
+      ...detectedClass,
       generated: Boolean(target?.generated),
       inDegree: 0,
       outDegree: 0
@@ -251,7 +266,6 @@ function buildGroupedPipelineGraph(index, options = {}) {
   // Pin identities follow source definitions, not renderer IDs or line numbers.
   // Source occurrence distinguishes reused labels; hierarchy distinguishes the
   // same list definition included under different containing subpipelines.
-  const workspaceRoot = index.workspaceRoot || path.dirname(index.rootFile);
   const definitionsByName = new Map();
   for (const group of groups) {
     const name = JSON.stringify([group.file, group.label]);

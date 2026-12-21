@@ -360,6 +360,18 @@
     return { ranks, connections, columns, nonRankingEdges };
   }
 
+  const groupPalette = [
+    // Light group fill, group border, and the richer fill of its progress sign.
+    ["#EDF5FF", "#9FBDE0", "#1959A6"], ["#ECF7F0", "#9EC9AC", "#217448"],
+    ["#FFF4E6", "#D6B68F", "#9B4B16"], ["#F3EEFC", "#B8A6D6", "#663D9A"],
+    ["#E9F7F7", "#98C8CC", "#167482"], ["#FCEDF2", "#D7A5B9", "#A43565"]
+  ];
+
+  function groupPaletteColors(group, fallbackIndex) {
+    const index = Number.isInteger(group.colorIndex) && group.colorIndex >= 0 ? group.colorIndex : fallbackIndex;
+    return groupPalette[index % groupPalette.length];
+  }
+
   /** Render the same graph data as Graphviz DOT for both the webview and export. */
   function buildGraphDot(graph, options = {}) {
     if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges) || !Array.isArray(graph.groups)) {
@@ -371,24 +383,6 @@
     if (options.scaleNodes !== undefined && typeof options.scaleNodes !== "boolean") {
       throw new TypeError("scaleNodes must be true or false.");
     }
-    const palette = [
-      ["#EDF5FF", "#9FBDE0"], ["#ECF7F0", "#9EC9AC"],
-      ["#FFF4E6", "#D6B68F"], ["#F3EEFC", "#B8A6D6"],
-      ["#E9F7F7", "#98C8CC"], ["#FCEDF2", "#D7A5B9"]
-    ];
-    const statusColors = {
-      last_error: "#FADAD5", errored: "#FADAD5", error: "#FADAD5",
-      last_warning: "#FFF0BD", warning: "#FFF0BD",
-      canceled: "#E4E7ED", cancelled: "#E4E7ED",
-      built: "#DCF0E2", uptodate: "#DCF0E2", completed: "#DCF0E2",
-      unbuilt: "#E5EAF8", outdated: "#FBE4C5", missing: "#FBE4C5",
-      started: "#D8EEFA", running: "#D8EEFA", queued: "#E9DFF8",
-      dispatched: "#E9DFF8", skipped: "#ECEFF3", unknown: "#ECEFF3"
-    };
-    const statusLabels = {
-      last_error: "Last build: error", last_warning: "Last build: warning",
-      built: "Previously built", unbuilt: "No recorded build", canceled: "Last run: canceled"
-    };
     const nodeIds = new Map(graph.nodes.map((node, position) => [node.id, `n${position}`]));
     const groupIds = new Map(graph.groups.map((group, position) => [group.id, `g${position}`]));
     const groupChildren = new Map([[null, []]]);
@@ -433,23 +427,13 @@
     for (const node of graph.nodes) {
       maximumDegree = Math.max(maximumDegree, node.inDegree + node.outDegree);
     }
-    const focusNames = Array.isArray(graph.upstreamTargets) ? graph.upstreamTargets
-      : graph.upstreamTarget ? [graph.upstreamTarget] : [];
-    const focusCaption = focusNames.length === 1 ? `Upstream of ${focusNames[0]}`
-      : [`Upstream of ${focusNames.length} targets`, ...focusNames.slice(0, 4),
-        ...(focusNames.length > 4 ? [`and ${focusNames.length - 4} more selected targets`] : [])].join("\n");
-    const caption = focusNames.length
-      ? `${focusCaption}\n` + (graph.graphSource === "static"
-        ? "Static dependency preview\nBuild colors show history; freshness unchecked"
-        : "Dependencies and status supplied by targets")
-      : graph.graphSource === "static"
-        ? "Static dependencies | Colors describe the last recorded build, not current freshness"
-        : "Dependencies and status supplied by targets";
+    // The live note rises 24 points above its target. Leave at least 43
+    // points between vertical neighbors, in either graph orientation.
+    const horizontal = direction === "LR" || direction === "RL";
     const output = [
       "digraph targets_pipeline {",
       `  graph [rankdir=${direction}, bgcolor=\"transparent\", compound=true, newrank=true,`,
-      "    fontname=\"Arial\", fontsize=12, nodesep=0.30, ranksep=0.70, pad=0.30,",
-      `    labelloc=b, label=${quoteDot(caption)}, fontcolor=\"#64748B\"];`,
+      `    fontname="Arial", nodesep=${horizontal ? "0.60" : "0.30"}, ranksep=0.70, pad="0.30,0.40"];`,
       "  node [shape=box, style=\"rounded,filled\", fontname=\"Arial\", fontsize=11,",
       "    margin=\"0.16,0.10\", height=0.42, color=\"#AAB6C6\", fontcolor=\"#25334A\", penwidth=1.0];",
       "  edge [color=\"#7E8CA1\", arrowsize=0.65, penwidth=0.95];"
@@ -472,13 +456,11 @@
         }
         emittedGroups.add(group.id);
         const id = groupIds.get(group.id);
-        const colorIndex = Number.isInteger(group.colorIndex) && group.colorIndex >= 0
-          ? group.colorIndex : Number(id.slice(1));
-        const colors = palette[colorIndex % palette.length];
+        const colors = groupPaletteColors(group, Number(id.slice(1)));
         output.push(`${indent}subgraph cluster_${id} {`);
         output.push(`${indent}  graph [id=${quoteDot(`group_${id}`)}, label=${quoteDot(group.label)},`);
         output.push(`${indent}    style=\"rounded,filled\", color=${quoteDot(colors[1])}, fillcolor=${quoteDot(colors[0])},`);
-        output.push(`${indent}    fontcolor=\"#334155\", fontsize=14, labelloc=t, labeljust=l, margin=20, penwidth=1.2];`);
+        output.push(`${indent}    fontcolor=\"#334155\", fontsize=14, labelloc=t, labeljust=l, margin=28, penwidth=1.2];`);
         pending.push({ depth: entry.depth, close: true });
       }
       const contentIndent = group ? `${indent}  ` : indent;
@@ -486,11 +468,10 @@
         const id = nodeIds.get(node.id);
         const degree = node.inDegree + node.outDegree;
         const scale = options.scaleNodes ? Math.sqrt(degree / maximumDegree) : 0;
-        const color = statusColors[node.status] || statusColors.unknown;
-        const statusText = graph.graphSource === "static" ? (statusLabels[node.status] || node.status) : node.status;
+        const { color, label: statusText } = targetStatusAppearance(node.status, graph.graphSource);
         const tooltip = `${node.name}\n${statusText}\n${node.inDegree} upstream, ${node.outDegree} downstream`
           + (node.file ? `\n${node.file}:${node.line}` : "");
-        output.push(`${contentIndent}${id} [id=${quoteDot(`node_${id}`)}, label=${quoteDot(node.name)},`);
+        output.push(`${contentIndent}${id} [id=${quoteDot(`node_${id}`)}, label=${quoteDot(node.name)}${node.objectType ? ', margin="0.42,0.10"' : ""},`);
         output.push(`${contentIndent}  fillcolor=${quoteDot(color)}, tooltip=${quoteDot(tooltip)}, fontsize=${(11 + 4 * scale).toFixed(2)}, penwidth=${(1 + scale).toFixed(2)}];`);
       }
       const children = groupChildren.get(entry.parentId);
@@ -541,20 +522,6 @@
       }
     }
 
-    if (options.legend !== false && graph.nodes.length) {
-      const statuses = [...new Set(graph.nodes.map((node) => node.status))];
-      output.push("  subgraph cluster_legend {");
-      output.push(`    label=${quoteDot(graph.graphSource === "static" ? "Last recorded build" : "Targets status")};`);
-      output.push("    style=\"rounded\"; color=\"#D9E0EA\"; fontcolor=\"#64748B\"; fontsize=10; labelloc=t; margin=10;");
-      for (const [position, status] of statuses.entries()) {
-        const label = graph.graphSource === "static" ? (statusLabels[status] || status) : status;
-        output.push(`    legend_${position} [label=${quoteDot(label)}, fillcolor=${quoteDot(statusColors[status] || statusColors.unknown)}, fontsize=9, height=0.25, margin=\"0.09,0.05\"];`);
-        if (position) {
-          output.push(`    legend_${position - 1} -> legend_${position} [style=invis];`);
-        }
-      }
-      output.push("  }");
-    }
     output.push("}");
     return output.join("\n");
   }
@@ -647,7 +614,114 @@
     };
   }
 
-  const api = { buildGraphDot, filterGraphUpstream, validateGraphLayout, renderGraphLayout };
+  function graphRunCounts(graph, run) {
+    const active = new Set([...(run.active || []), ...(run.executing || []), ...(run.dispatched || [])]);
+    const errors = new Set(run.errored);
+    const finished = new Set(run.completed);
+    const skipped = new Set(run.skipped);
+    let completed = 0, cached = 0, failed = 0;
+    if (run.state === "running") for (const { name } of graph.nodes) {
+      if (errors.has(name)) failed++;
+      else if (!active.has(name)) {
+        if (finished.has(name)) completed++;
+        else if (skipped.has(name)) cached++;
+      }
+    }
+    const settled = completed + cached;
+    return { completed, cached, failed, settled, outstanding: graph.nodes.length - settled,
+      hasRunData: !!(settled || failed || active.size) };
+  }
+
+  function graphRunStyles(graph, run) {
+    const active = new Set();
+    const waiting = new Set();
+    const states = new Map();
+    const live = run.state === "running";
+    const dispatched = new Set(live ? run.dispatched : []);
+    const executing = new Set(live ? run.executing || run.active : []);
+    const doneNames = new Set(run.state === "unknown" ? [] : run.done);
+    const errored = new Set(run.state === "unknown" ? [] : run.errored);
+    const completed = new Set(run.state === "unknown" ? [] : run.completed);
+    const skipped = new Set(live ? run.skipped : []);
+    const done = new Set();
+    const stale = new Set();
+    const downstream = new Map(graph.nodes.map((node) => [node.id, []]));
+    const incoming = new Map(graph.nodes.map((node) => [node.id, []]));
+    const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
+    for (const edge of graph.edges) {
+      downstream.get(edge.from)?.push(edge.to);
+      incoming.get(edge.to)?.push(edge.from);
+    }
+    // During a live build, a cached green node is not evidence that this
+    // invocation has completed or skipped that dependency.
+    const reported = live || (run.state === "idle" && doneNames.size > 0);
+    const haveRunEvidence = reported && (dispatched.size || executing.size || doneNames.size || errored.size);
+    const blocked = new Set();
+    if (haveRunEvidence) {
+      for (const node of graph.nodes) {
+        if (incoming.get(node.id).some((id) => !doneNames.has(nodesById.get(id)?.name)))
+          blocked.add(node.id);
+      }
+      for (const id of blocked) {
+        for (const child of downstream.get(id) || []) blocked.add(child);
+      }
+    }
+    for (const node of graph.nodes) {
+      if (errored.has(node.name)) states.set(node.id, "error");
+      else if (blocked.has(node.id) && (!doneNames.has(node.name) || executing.has(node.name) || dispatched.has(node.name))) {
+        states.set(node.id, "waiting");
+        stale.add(node.id);
+      } else if (executing.has(node.name)) {
+        states.set(node.id, "running");
+        active.add(node.id);
+      } else if (dispatched.has(node.name)) {
+        states.set(node.id, "dispatched");
+        active.add(node.id);
+      } else if (doneNames.has(node.name)) {
+        done.add(node.id);
+        if (completed.has(node.name) && !["last_warning", "warning"].includes(node.status))
+          states.set(node.id, live ? "completed" : "built");
+        else if (skipped.has(node.name)) states.set(node.id, "cached");
+      } else if (node.status === "outdated") stale.add(node.id);
+    }
+    if (!live) return { active, waiting, states };
+    for (const id of active) stale.add(id);
+    for (const id of stale) {
+      for (const child of downstream.get(id) || []) {
+        if (!done.has(child)) stale.add(child);
+      }
+    }
+    for (const edge of graph.edges) {
+      if (!done.has(edge.from) && !done.has(edge.to) && !active.has(edge.to)
+          && (stale.has(edge.from) || stale.has(edge.to))) {
+        waiting.add(`${edge.from}->${edge.to}`);
+      }
+    }
+    return { active, waiting, states };
+  }
+
+  const statusColors = {
+    last_error: "#FADAD5", errored: "#FADAD5", error: "#FADAD5",
+    last_warning: "#FFF0BD", warning: "#FFF0BD",
+    canceled: "#E4E7ED", cancelled: "#E4E7ED",
+    built: "#DCF0E2", uptodate: "#DCF0E2", completed: "#DCF0E2",
+    unbuilt: "#E5EAF8", outdated: "#FBE4C5", missing: "#FBE4C5",
+    started: "#DCF0E2", running: "#DCF0E2", queued: "#E9DFF8",
+    dispatched: "#F8E8A6", skipped: "#ECEFF3", unknown: "#ECEFF3"
+  };
+  const statusLabels = {
+    last_error: "Last build: error", last_warning: "Last build: warning",
+    built: "Previously built", unbuilt: "No recorded build", canceled: "Last run: canceled"
+  };
+
+  function targetStatusAppearance(status = "unknown", source) {
+    return {
+      color: Object.hasOwn(statusColors, status) ? statusColors[status] : statusColors.unknown,
+      label: source === "static" && Object.hasOwn(statusLabels, status) ? statusLabels[status] : status
+    };
+  }
+
+  const api = { groupPaletteColors, buildGraphDot, graphRunCounts, graphRunStyles, targetStatusAppearance, filterGraphUpstream, validateGraphLayout, renderGraphLayout };
   if (typeof module === "object" && module.exports) {
     module.exports = api;
   } else {

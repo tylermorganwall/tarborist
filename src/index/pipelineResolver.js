@@ -8,6 +8,7 @@ const { createDiagnostic } = require("../diagnostics/unresolvedDiagnostics");
 const { buildCycleDiagnostics } = require("../diagnostics/cycleDiagnostics");
 const {
   getArgumentValue,
+  getCallName,
   getNamedArgument,
   getPositionalArgument,
   getShortCallName,
@@ -35,8 +36,9 @@ const { compareRanges, rangeFromNode, zeroRange } = require("../util/ranges");
 const { normalizeFile, pathExists, relativeFile } = require("../util/paths");
 const { analyzeFile } = require("./fileRecord");
 const { buildPipelineGraph } = require("./graph");
-const { resolveFilePathExpression, resolveImportCall } = require("./importResolver");
+const { resolveImportCall } = require("./importResolver");
 const { scanQuartoDependencyRefs } = require("./quartoScanner");
+const { resolveStaticStrings } = require("./staticStrings");
 const { assignStaticTableColumn, resolveStaticTableExpression } = require("./staticTable");
 const { expandTarMap } = require("./tarMapExpander");
 const { readTargetsMeta, readTargetsProgress } = require("./targetsMeta");
@@ -1344,7 +1346,8 @@ function resolveTarQuartoCall(callNode, env, state, file, forcedName = null, for
     return makeContextualUnknown(file, rangeFromNode(callNode), "Static pipeline analysis is partial: could not statically resolve tar_quarto() name", context);
   }
 
-  const pathArgument = getNamedArgument(callNode, "path") || getPositionalArgument(callNode, 1);
+  const namedName = getNamedArgument(callNode, "name");
+  const pathArgument = getNamedArgument(callNode, "path") || getPositionalArgument(callNode, namedName ? 0 : 1);
   const target = createTargetDefinition(file, callNode, {
     fullNode: callNode,
     name,
@@ -1353,28 +1356,32 @@ function resolveTarQuartoCall(callNode, env, state, file, forcedName = null, for
     targetOptions: extractTargetOptions(callNode)
   });
 
-  if (!pathArgument || !pathArgument.value) {
-    addDiagnostic(state, file, rangeFromNode(callNode), "warning", "Could not statically resolve tar_quarto() path expression");
-    return makeTargetObject(target);
-  }
-
-  const resolved = resolveFilePathExpression(pathArgument.value, file);
-  if (!resolved.ok) {
-    addDiagnostic(state, file, rangeFromNode(pathArgument.value), "warning", "Could not statically resolve tar_quarto() path expression");
+  // tar_quarto() defaults to the project directory. A path in a sourced
+  // definition is still relative to the pipeline, not to the sourced script.
+  const pathRange = rangeFromNode(pathArgument?.value || callNode);
+  const paths = pathArgument ? resolveStaticStrings(pathArgument.value, env) : ["."];
+  if (!paths || paths.some((value) => !value || value.startsWith("~"))) {
+    addDiagnostic(state, file, pathRange, "warning", "Could not statically resolve tar_quarto() path expression");
     return makeTargetObject(target);
   }
 
   const refs = [];
-  for (const item of resolved.items) {
-    state.trackDependency(item.resolvedPath);
-    if (!pathExists(item.resolvedPath)) {
-      addDiagnostic(state, file, item.range || rangeFromNode(pathArgument.value), "warning", `Could not resolve tar_quarto() path '${item.value}'`);
+  for (const value of new Set(paths)) {
+    const resolvedPath = normalizeFile(path.resolve(state.workspaceRoot, value));
+    state.trackDependency(resolvedPath);
+    if (!pathExists(resolvedPath)) {
+      addDiagnostic(state, file, pathRange, "warning", `Could not resolve tar_quarto() path '${value}'`);
       continue;
     }
 
-    const scanned = scanQuartoDependencyRefs(item.resolvedPath, state.readFile);
+    if (!state.quartoScans.has(resolvedPath)) {
+      state.quartoScans.set(resolvedPath, scanQuartoDependencyRefs(resolvedPath, state.readFile));
+    }
+    const scanned = state.quartoScans.get(resolvedPath);
     if (!scanned.files.length) {
-      addDiagnostic(state, file, item.range || rangeFromNode(pathArgument.value), "information", `tar_quarto() path '${item.value}' did not resolve to any .qmd or .Rmd files`);
+      if (pathArgument) {
+        addDiagnostic(state, file, pathRange, "information", `tar_quarto() path '${value}' did not resolve to any .qmd or .Rmd files`);
+      }
       continue;
     }
 
@@ -1569,6 +1576,43 @@ function resolveTopLevelValue(node, env, state, file, context = {}) {
 
   if (current.type === "null") {
     return makeTargetList([]);
+  }
+
+  if (current.type === "if_statement") {
+    const condition = unwrapNode(current.childForFieldName("condition"));
+    const yes = current.childForFieldName("consequence");
+    const no = current.childForFieldName("alternative");
+    if (condition?.type === "true") return resolveTopLevelValue(yes, env, state, file, context);
+    if (condition?.type === "false") {
+      return no ? resolveTopLevelValue(no, env, state, file, context) : makeTargetList([]);
+    }
+
+    // A runtime guard can optionally include a list (e.g. when Quarto is
+    // installed). Show its potential targets without evaluating the guard.
+    // Only accept an explicitly empty alternative; don't merge competing lists.
+    const branchExpression = (branch) => {
+      while (branch && ["braced_expression", "parenthesized_expression"].includes(branch.type)) {
+        const expressions = branch.namedChildren.filter((child) => child.type !== "comment");
+        if (expressions.length !== 1) return branch;
+        branch = expressions[0];
+      }
+      return branch;
+    };
+    const isEmpty = (value) => !value || value.type === "null"
+      || (value.type === "braced_expression" && value.namedChildren.every((child) => child.type === "comment"))
+      || (value.type === "call" && ["list", "base::list"].includes(getCallName(value))
+        && value.childForFieldName("arguments")?.namedChildren.every((child) => child.type === "comment")
+        && !value.hasError);
+    const yesValue = branchExpression(yes);
+    const noValue = branchExpression(no);
+    const emptyYes = isEmpty(yesValue);
+    const emptyNo = isEmpty(noValue);
+    if (emptyYes && emptyNo) return makeTargetList([]);
+    const included = emptyYes ? noValue : yesValue;
+    if ((emptyYes || emptyNo) && !["braced_expression", "parenthesized_expression"].includes(included.type)) {
+      const value = resolveTopLevelValue(included, env, state, file, context);
+      if (isValidPipelineListValue(value)) return value;
+    }
   }
 
   if (current.type === "subset2" || current.type === "subset") {
@@ -1913,6 +1957,9 @@ function executeFile(file, state) {
 
   const text = state.readFile(normalizedFile);
   const analysis = analyzeFile(normalizedFile, text);
+  const initialValue = analysis.statements.length === 0 && !analysis.tree.rootNode.hasError
+    ? makeTargetList([])
+    : makeUnknown(normalizedFile, zeroRange(), "Static pipeline analysis is partial: file did not evaluate to a pipeline object");
   const record = existing || {
     diagnostics: [],
     executed: false,
@@ -1920,7 +1967,7 @@ function executeFile(file, state) {
     file: normalizedFile,
     imports: [],
     importLinks: [],
-    lastValue: makeUnknown(normalizedFile, zeroRange(), "Static pipeline analysis is partial: file did not evaluate to a pipeline object"),
+    lastValue: initialValue,
     text: analysis.text,
     tree: analysis.tree
   };
@@ -1931,11 +1978,12 @@ function executeFile(file, state) {
   state.inProgress.add(normalizedFile);
 
   const env = new Map();
-  let lastValue = makeUnknown(normalizedFile, zeroRange(), "Static pipeline analysis is partial: file did not evaluate to a pipeline object");
+  let lastValue = initialValue;
 
   for (const statement of analysis.statements) {
     if (statement.kind === "assignment") {
-      const resolved = resolveTopLevelValue(
+      const strings = resolveStaticStrings(statement.valueNode, env);
+      const resolved = strings ? { kind: "StaticStrings", values: strings } : resolveTopLevelValue(
         statement.valueNode,
         env,
         state,
@@ -2129,7 +2177,9 @@ function buildWorkspaceSnapshot(options) {
     generators: [],
     inProgress: new Set(),
     partial: false,
+    quartoScans: new Map(),
     trackDependency,
+    workspaceRoot,
     readFile(file) {
       const normalized = normalizeFile(file);
       trackDependency(normalized);

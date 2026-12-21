@@ -1,6 +1,131 @@
 # Changelog
 
+## 0.24.0
+
+- Add **Follow active targets** under **Graph appearance**. The graph pans and zooms to frame live running or dispatched targets and target-read highlights with a cubic ease-in-out tween. Manual navigation pauses following until the active set changes; reduced-motion mode skips the tween.
+
+## 0.23.13
+
+- Show a DONE badge or a clarification stop sign in the Goal bar when a companion extension reports agent turn status.
+
+## 0.23.12
+
+- Default Effect to a single-line marquee. Click Effect to expand; Goal still opens expanded.
+
+## 0.23.11
+
+- Reduce the Goal and Effect text sizes slightly, in both expanded and marquee views.
+
+## 0.23.10
+
+- Move the goal panel below the inspector, outside the graph. Label the title bar and the Effect pane without repeating the Goal heading.
+- Brighten and lengthen the goal update pulse.
+- Leave vertical room in the graph for live target notifications.
+
+## 0.23.9
+
+- Click the title bar to fold the card to Goal #N, or click the goal or effects text to fold just that section.
+- Keep the waiting text steady and pulse the border green when a goal changes.
+
+## 0.23.8
+
+- Give the floating goal panel larger text and fit its height to the content.
+- Collapse Goal and Effects independently into scrolling lines, or shrink the panel to the goal number.
+
+## 0.23.7
+
+- Float the Current goal panel inside the graph, apart from the inspector scroll area.
+- Put a single progress donut beside the target name. Show multiple progress meters in the note with white tracks for contrast.
+
+## 0.23.6
+
+- Make the goal pager larger and the display brighter, with English hyphenation.
+- Draw target-read indicators in a topmost SVG layer.
+- Distinguish targets completed by this run from up-to-date targets skipped by targets.
+
+## 0.23.5
+
+- Use a standard fixed-width font throughout the goal display.
+- Align the history controls with the title on one text baseline.
+
+## 0.23.4
+
+- Use smaller, sharper goal text and compact CRT-style paging controls.
+- Use brighter chromatic progress signs without outlines.
+
+## 0.23.3
+
+- Show the goal screen from startup with a fitted bitmap display and quick teletype animation.
+- Number commands and page through the last 100 goals for this workspace session.
+- Draw saturated subpipeline note colors above dependency paths and flow dots.
+
+## 0.23.2
+
+- Style Current goal as a low-fi CRT, with an animated pixel eye.
+- Keep the last goal and expected effects visible between commands.
+- Tint target progress notes in a dark shade of the owning subpipeline.
+
+## 0.23.1
+
+- Move pipeline details into the footer and layout controls into Graph appearance.
+- Make the run meter easier to read, and animate high-contrast target annotations.
+- Display the current command’s goal and expected effects in the inspector.
+
+## 0.23.0
+
+- Add a generic pipeline progress hook with live target annotations, optional progress donuts, and a one-line pipeline summary.
+- Show completed and outstanding target counts and a progress bar in the running notch.
+
+## 0.22.4
+
+- Show Pipeline running… while a local Positron extension reports an active pipeline invocation. Follow its completion signal back to Idle. Workspace file changes alone no longer set the running label.
+
+## 0.22.3
+
+- Open the workspace graph before the configured pipeline script exists. Keep it open when that script is removed, and populate it when the script appears.
+
+## 0.22.2
+
+- Export the agent-neutral `setTargetReadHighlights(folder, names)` API. The old method is removed.
+
+## 0.21.6
+
+- Show an empty graph without partial-analysis warnings for blank or comment-only pipeline files.
+
+## 0.21.5
+
+- Distinguish progress observed in the store from a verified running process.
+
+## 0.21.4
+
+- Move graph caveats and interaction instructions into a single help button. Keep warnings, controls, and the legend visible.
+
+## 0.21.3
+
+- Show target descriptions first in editor and graph hovers. Recognize optional declared output classes, retain inferred or recorded fallbacks, hide unknown badges, and warn about conflicts without overriding declarations.
+
+## 0.21.2
+
+- Treat empty pipeline lists as no-ops and show the potential targets in optional runtime-guarded lists without running their condition.
+- Add a graph action to record output types for selected stored targets in trusted Positron workspaces, and recognize more common data constructors.
+
 ## Unreleased
+
+## [0.21.1] - 2026-12-11
+
+- Show a single empty-pipeline message and place the status legend below the graph canvas. Remove explanatory captions from the drawing.
+
+## [0.21.0] - 2026-12-11
+
+- Resolve Quarto report paths from static assignments, aliases, and simple path constructors without running R. Honor the default project path when omitted.
+- Add a workspace setting for alternate pipeline script filenames.
+- Add outgoing object-type badges, a live Running/Idle outline, and pulsing targets with muted waiting edges.
+- Include an optional R helper to record actual local target types without having the editor deserialize target objects.
+
+## [0.20.0] - 2026-12-10
+
+- Show animated dots along dependency edges in the direction of data flow, with a pause control and reduced-motion support.
+- Add opt-in live refresh to the grouped graph. It rescans the pipeline every 10 seconds while visible, updating changed graphs in place without running targets.
 
 ## [0.18.1] - 2026-09-20
 

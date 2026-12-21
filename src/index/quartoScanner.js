@@ -24,6 +24,8 @@ function isQuartoFile(file) {
   return /\.(qmd|QMD|rmd|Rmd)$/.test(file);
 }
 
+const GENERATED_DIRECTORIES = new Set(["_targets", "_site", "_freeze", "node_modules", "renv"]);
+
 function walkQuartoFiles(targetPath) {
   const resolved = normalizeFile(targetPath);
 
@@ -42,7 +44,9 @@ function walkQuartoFiles(targetPath) {
   for (const entry of entries) {
     const entryPath = path.join(resolved, entry.name);
     if (entry.isDirectory()) {
-      files.push(...walkQuartoFiles(entryPath));
+      if (!entry.name.startsWith(".") && !GENERATED_DIRECTORIES.has(entry.name)) {
+        files.push(...walkQuartoFiles(entryPath));
+      }
       continue;
     }
 
