@@ -110,3 +110,17 @@ test("CLI loads declarative custom target factory mappings from requests", async
   assert.equal(graph.edges.length, 1);
   await assert.rejects(createPipelineGraph({...request, targetFactoryMappings: {tar_stage_path: {name: "name"}}}), /Invalid targetFactoryMappings/);
 });
+
+test("CLI renders a mapped multi-target internal graph without evaluating R", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "multi-factory-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const script = path.join(directory, "_targets.R");
+  fs.writeFileSync(script, 'list(tar_custom_group(result), tar_target(summary, result))');
+  const {graph} = await createPipelineGraph({
+    script,
+    targetFactoryMappings: {tar_custom_group: {parameters: ["name"], name: "name",
+      outputs: [{suffix: "_prepare"}, {suffix: "", dependsOn: ["_prepare"]}]}}
+  });
+  assert.deepEqual(graph.nodes.map(node => node.name), ["result", "result_prepare", "summary"]);
+  assert.equal(graph.edges.length, 2);
+});

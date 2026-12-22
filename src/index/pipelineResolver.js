@@ -43,7 +43,7 @@ const { assignStaticTableColumn, resolveStaticTableExpression } = require("./sta
 const { expandTarMap } = require("./tarMapExpander");
 const { readTargetsMeta, readTargetsProgress } = require("./targetsMeta");
 const { evaluateTidyselectNode } = require("./tidyselect");
-const { createTargetDefinition, createTargetFactoryMappings, extractTargetName, extractTargetOptions, getTargetFactoryMapping, getMappedFactoryArguments, parseTarTargetCall } = require("./targetFactories");
+const { createTargetDefinition, createTargetFactoryMappings, extractTargetName, extractTargetOptions, getTargetFactoryMapping, getMappedFactoryArguments, parseTarTargetCall, parseMappedTargetList } = require("./targetFactories");
 
 function makeUnknown(file, range, message, alreadyDiagnosed = false) {
   return {
@@ -1141,6 +1141,12 @@ function resolveRecoveredPipelineItem(segment, containerCallName, env, state, fi
   });
   const rootExpression = (parsed.rootNode.namedChildren || []).find((child) => child.type !== "comment") || null;
   if (rootExpression && rootExpression.type === "call" && matchesCall(rootExpression, state.callSets.directTargetCalls)) {
+    if (mapping?.outputs) {
+      const result = parseMappedTargetList(rootExpression, file, mapping);
+      if (result.ok) return makeTargetList(result.targets.map((target) => makeTargetObject(
+        shiftRecoveredTargetRanges(target, offsetToPosition(state.readFile(file), segment.startOffset)))));
+      return makeContextualUnknown(file, segmentRange, "Static pipeline analysis is partial: " + result.reason, itemContext);
+    }
     const parsedTarget = parseTarTargetCall(rootExpression, file, {
       mapping: getTargetFactoryMapping(rootExpression, state.factoryMappings),
       origin: "tar_target"
@@ -1461,6 +1467,7 @@ function resolvePipedTargetFactoryCall(node, env, state, file, forcedName = null
   }
 
   const mapping = getTargetFactoryMapping(pipe.rhs, state.factoryMappings);
+  if (mapping?.outputs) return makeContextualUnknown(file, rangeFromNode(node), "Static pipeline analysis is partial: multi-target mappings require a direct named factory call", context);
   const mapped = mapping && getMappedFactoryArguments(pipe.rhs, mapping, true);
   if (mapping && !mapped) return makeContextualUnknown(file, rangeFromNode(node), "Static pipeline analysis is partial: could not match custom factory arguments", context);
   const commandArgument = mapping ? mapped.commandArgument : getNamedArgument(pipe.rhs, "command") || getPositionalArgument(pipe.rhs, 0);
@@ -1501,6 +1508,12 @@ function resolveTargetFactoryCall(node, env, state, file, forcedName = null, for
 
   if (matchesCall(current, state.callSets.directTargetCalls)) {
     const mapping = getTargetFactoryMapping(current, state.factoryMappings);
+    if (mapping?.outputs) {
+      if (forcedName) return makeContextualUnknown(file, rangeFromNode(current), "Static pipeline analysis is partial: multi-target mappings require a direct named factory call", context);
+      const result = parseMappedTargetList(current, file, mapping);
+      if (!result.ok) return makeContextualUnknown(file, rangeFromNode(current), "Static pipeline analysis is partial: " + result.reason, context);
+      return makeTargetList(result.targets.map(makeTargetObject));
+    }
     const targetNameContext = withTargetContext(context, mapping
       ? forcedName || extractTargetName(getMappedFactoryArguments(current, mapping)?.nameArgument?.value)
       : resolveFactoryName(current, forcedName, forcedNameNode).name);

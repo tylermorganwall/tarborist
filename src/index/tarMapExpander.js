@@ -15,7 +15,7 @@ const {
 const { DIRECT_TARGET_CALLS, TAR_MAP_CONTROL_ARGUMENTS } = require("../parser/queries");
 const { rangeFromNode } = require("../util/ranges");
 const { resolveStaticTableRows } = require("./staticTable");
-const { getTargetFactoryMapping, parseTarTargetCall } = require("./targetFactories");
+const { getTargetFactoryMapping, parseTarTargetCall, parseMappedTargetList } = require("./targetFactories");
 
 function parseNameColumns(node, availableColumns) {
   const current = unwrapNode(node);
@@ -75,10 +75,9 @@ function collectTemplateTargets(node, file, directTargetCalls, diagnostics, fact
   }
 
   if (matchesCall(current, directTargetCalls)) {
-    const parsed = parseTarTargetCall(current, file, {
-      mapping: getTargetFactoryMapping(current, factoryMappings),
-      origin: "tar_target"
-    });
+    const mapping = getTargetFactoryMapping(current, factoryMappings);
+    const parsed = mapping?.outputs ? parseMappedTargetList(current, file, mapping)
+      : parseTarTargetCall(current, file, { mapping, origin: "tar_target" });
 
     if (!parsed.ok) {
       diagnostics.push({
@@ -89,7 +88,7 @@ function collectTemplateTargets(node, file, directTargetCalls, diagnostics, fact
       return [];
     }
 
-    return [parsed.target];
+    return parsed.targets || [parsed.target];
   }
 
   if (matchesCall(current, new Set(["list"]))) {
@@ -215,6 +214,8 @@ function expandTarMap(callNode, file, env = new Map(), directTargetCalls = DIREC
 
       generatedTargets.push({
         name: generatedName,
+        ...(templateTarget.outputClass ? { outputClass: templateTarget.outputClass } : {}),
+        ...(templateTarget.description ? { description: templateTarget.description } : {}),
         file,
         nameRange: templateTarget.nameRange,
         fullRange: rangeFromNode(callNode),
@@ -232,6 +233,9 @@ function expandTarMap(callNode, file, env = new Map(), directTargetCalls = DIREC
         _analysis: {
           bindings: row,
           commandNode: templateTarget._analysis.commandNode,
+          externalRefs: (templateTarget._analysis.externalRefs || []).map((ref) => ({
+            ...ref, targetName: templateNameMap[ref.targetName] || ref.targetName
+          })),
           patternNode: templateTarget._analysis.patternNode,
           templateName: templateTarget.name,
           templateNameMap

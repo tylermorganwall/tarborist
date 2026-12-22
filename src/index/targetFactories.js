@@ -38,13 +38,31 @@ function createTargetFactoryMappings(config) {
   for (const [factory, mapping] of Object.entries(config)) {
     if (!factoryName.test(factory) || reserved.has(getShortCallName(factory))
       || !mapping || typeof mapping !== "object" || Array.isArray(mapping)) continue;
-    const { parameters, name, command, pattern } = mapping;
+    const { parameters, name, command, pattern, outputs } = mapping;
     if (!Array.isArray(parameters) || !parameters.length
       || parameters.some((parameter) => typeof parameter !== "string" || parameter === "..." || !identifier.test(parameter))
       || new Set(parameters).size !== parameters.length
-      || !parameters.includes(name) || !parameters.includes(command) || name === command
-      || (pattern !== undefined && (!parameters.includes(pattern) || pattern === name || pattern === command))) continue;
-    mappings.set(factory, { parameters: [...parameters], name, command, pattern });
+      || !parameters.includes(name)) continue;
+    if (outputs !== undefined) {
+      if (command !== undefined || pattern !== undefined || !Array.isArray(outputs) || !outputs.length
+        || outputs.some((output) => !output || typeof output !== "object" || Array.isArray(output)
+          || typeof output.suffix !== "string" || !/^[A-Za-z0-9._]*$/.test(output.suffix)
+          || (output.dependsOn !== undefined && (!Array.isArray(output.dependsOn)
+            || output.dependsOn.some((dependency) => typeof dependency !== "string")))
+          || (output.outputClass !== undefined && (typeof output.outputClass !== "string" || !output.outputClass.trim())))) continue;
+      const suffixes = new Set(outputs.map((output) => output.suffix));
+      if (suffixes.size !== outputs.length || outputs.some((output) =>
+        (output.dependsOn || []).some((dependency) => !suffixes.has(dependency) || dependency === output.suffix))) continue;
+      mappings.set(factory, { parameters: [...parameters], name, outputs: outputs.map((output) => ({
+        suffix: output.suffix,
+        dependsOn: [...new Set(output.dependsOn || [])],
+        outputClass: output.outputClass
+      })) });
+    } else {
+      if (!parameters.includes(command) || name === command
+        || (pattern !== undefined && (!parameters.includes(pattern) || pattern === name || pattern === command))) continue;
+      mappings.set(factory, { parameters: [...parameters], name, command, pattern });
+    }
   }
   return mappings;
 }
@@ -175,6 +193,37 @@ function createTargetDefinition(file, callNode, options) {
   };
 }
 
+// Unlike a mapped single-target call, a multi-target factory declares its
+// own internal graph. Its generated commands do not exist in the caller's
+// source, so do not manufacture command ranges or infer dependencies from
+// configuration arguments evaluated by the factory itself.
+function parseMappedTargetList(callNode, file, mapping) {
+  const matched = getMappedFactoryArguments(callNode, mapping);
+  const nameNode = matched?.nameArgument?.value;
+  const name = extractTargetName(nameNode);
+  if (!name || !/^[A-Za-z.][A-Za-z0-9._]*$/.test(name)) {
+    return { ok: false, reason: "Could not statically resolve custom factory base name" };
+  }
+  // Prefer the actual base-name target when several generated names share
+  // the source location, so cursor hover/navigation selects it first.
+  const outputs = [...mapping.outputs].sort((a, b) => Number(b.suffix === "") - Number(a.suffix === ""));
+  const targets = outputs.map((output) => {
+    const target = createTargetDefinition(file, callNode, {
+      name: name + output.suffix,
+      nameNode,
+      origin: getCallName(callNode),
+      generated: true,
+      externalRefs: output.dependsOn.map((dependency) => ({
+        targetName: name + dependency,
+        synthetic: true
+      }))
+    });
+    if (output.outputClass) target.outputClass = output.outputClass;
+    return target;
+  });
+  return { ok: true, targets };
+}
+
 function parseTarTargetCall(callNode, file, options = {}) {
   const mapping = options.mapping;
   const explicitNameArgument = getNamedArgument(callNode, mapping ? mapping.name : "name");
@@ -242,5 +291,6 @@ module.exports = {
   getMappedFactoryArguments,
   extractTargetName,
   extractTargetOptions,
-  parseTarTargetCall
+  parseTarTargetCall,
+  parseMappedTargetList
 };

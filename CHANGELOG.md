@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.25.2
+
+- Allow custom factory mappings to declare a fixed list of generated targets and internal dependencies, including optional output classes.
+
 ## 0.25.1
 
 - Add declarative custom single-target factory mappings via workspace or user settings, supporting different parameter names and order without executing R.

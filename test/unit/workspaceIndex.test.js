@@ -768,3 +768,60 @@ test("workspace index refreshes when custom factory mappings change", async () =
   getConfigurationHandler()({affectsConfiguration: (name) => name === "tarborist.targetFactoryMappings"});
   assert.equal(refreshCount, 2);
 });
+
+test("multi-target mappings create all fixed sibling nodes, edges and downstream links", () => {
+  const targetFactoryMappings = {
+    tar_custom_group: {
+      parameters: ["name", "config"],
+      name: "name",
+      outputs: [
+        {suffix: "_prepare"},
+        {suffix: "_validate", dependsOn: ["_prepare"], outputClass: "list"},
+        {suffix: "", dependsOn: ["_prepare", "_validate"], outputClass: "character"}
+      ]
+    }
+  };
+  withTemporaryIndex(`list(
+    tar_target(config, "unrelated"),
+    tar_custom_group(config = "example", result),
+    tar_target(summary, length(result))
+  )`, (index) => {
+    assert.equal(index.partial, false);
+    assert.deepEqual([...index.targets.keys()], ["config", "result", "result_prepare", "result_validate", "summary"]);
+    const edges = index.refs.map(ref => [ref.targetName, ref.enclosingTarget].join(" -> ")).sort();
+    assert.deepEqual(edges, ["result -> summary", "result_prepare -> result", "result_prepare -> result_validate", "result_validate -> result"].sort());
+    assert.equal(index.targets.get("result_validate").outputClass, "list");
+    assert.ok(index.targets.get("result").generated);
+    assert.equal(index.targets.get("result").commandRange, null);
+    assert.equal(index.completionRegions.some(region => region.enclosingTargets.includes("result")), false);
+    assert.ok(index.refs.filter(ref => ref.enclosingTarget.startsWith("result")).every(ref => ref.synthetic));
+    assert.deepEqual(index.targets.get("result").nameRange, index.targets.get("result_prepare").nameRange);
+  }, {targetFactoryMappings});
+});
+
+test("multi-target mappings in tar_map preserve row-local dependencies", () => {
+  const targetFactoryMappings = {
+    tar_custom_group: {parameters: ["name"], name: "name", outputs: [
+      {suffix: "_prepare"},
+      {suffix: "", dependsOn: ["_prepare"]}
+    ]}
+  };
+  withTemporaryIndex(`tar_map(values = list(day = c("one", "two")), tar_custom_group(result))`, (index) => {
+    assert.equal(index.partial, false);
+    assert.deepEqual([...index.targets.keys()], ["result_one", "result_prepare_one", "result_two", "result_prepare_two"]);
+    assert.deepEqual(index.refs.map(ref => [ref.targetName, ref.enclosingTarget].join(" -> ")).sort(),
+      ["result_prepare_one -> result_one", "result_prepare_two -> result_two"]);
+  }, {targetFactoryMappings});
+});
+
+test("invalid multi-target mappings or unresolved names never invent graph nodes", () => {
+  const targetFactoryMappings = {
+    tar_duplicate: {parameters: ["name"], name: "name", outputs: [{suffix: ""}, {suffix: ""}]},
+    tar_missing: {parameters: ["name"], name: "name", outputs: [{suffix: "", dependsOn: ["_absent"]}]},
+    tar_custom_group: {parameters: ["name"], name: "name", outputs: [{suffix: ""}]}
+  };
+  withTemporaryIndex(`list(tar_target(good, 1), tar_duplicate(bad), tar_missing(bad2), tar_custom_group(paste0("a", "b")))`, (index) => {
+    assert.equal(index.partial, true);
+    assert.deepEqual([...index.targets.keys()], ["good"]);
+  }, {targetFactoryMappings});
+});

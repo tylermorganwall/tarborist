@@ -5,7 +5,7 @@
   "description": "Static analysis for navigating and debugging complex R targets pipelines",
   "icon": "tarborist.png",
   "license": "GPL-3.0-or-later",
-  "version": "0.25.1",
+  "version": "0.25.2",
   "repository": {
     "type": "git",
     "url": "https://github.com/tylermorganwall/tarborist.git"
@@ -53,8 +53,11 @@
             "type": "object",
             "required": [
               "parameters",
-              "name",
-              "command"
+              "name"
+            ],
+            "oneOf": [
+              { "required": ["command"], "not": { "required": ["outputs"] } },
+              { "required": ["outputs"], "not": { "anyOf": [{"required": ["command"]}, {"required": ["pattern"]}] } }
             ],
             "additionalProperties": false,
             "properties": {
@@ -64,7 +67,7 @@
                   "type": "string"
                 },
                 "uniqueItems": true,
-                "minItems": 2,
+                "minItems": 1,
                 "description": "Formal parameter names in declaration order."
               },
               "name": {
@@ -78,10 +81,25 @@
               "pattern": {
                 "type": "string",
                 "description": "Optional parameter containing the dynamic branching pattern."
+              },
+              "outputs": {
+                "type": "array",
+                "minItems": 1,
+                "description": "Fixed internal target graph for factories returning multiple targets.",
+                "items": {
+                  "type": "object",
+                  "required": ["suffix"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "suffix": {"type": "string", "pattern": "^[A-Za-z0-9._]*$"},
+                    "dependsOn": {"type": "array", "items": {"type": "string"}},
+                    "outputClass": {"type": "string"}
+                  }
+                }
               }
             }
           },
-          "markdownDescription": "Declarative mappings for user-defined single-target factories with different parameter names or order. Edit in settings.json. Tarborist never executes the factory to discover targets."
+          "markdownDescription": "Declarative mappings for user-defined factories, including single-target argument mappings and fixed multi-target graphs. Edit in settings.json. Tarborist never executes the factory to discover targets."
         },
         "tarborist.timeZone": {
           "type": "string",

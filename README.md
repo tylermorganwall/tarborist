@@ -267,14 +267,14 @@ required. Layout runs in a worker to keep the interface responsive.
 ## Optional settings
 
 - `tarborist.additionalSingleTargetFactories`: additional factory names to treat like `tar_target()` during static analysis. Built-in support already includes `tar_file()`, `tar_qs()`, and `tar_skip()`. Use this setting for extra single-target factories such as `tar_parquet()` that preserve the same `name` / `command` / `pattern` shape.
-- `tarborist.targetFactoryMappings`: a JSON object in user or workspace settings for custom factories that create one target but have a different argument signature. Each entry names the formal parameters in order and identifies the name, command, and optionally branching pattern parameters. Package-qualified names such as `mypackage::tar_example` are supported.
+- `tarborist.targetFactoryMappings`: a JSON object in user or workspace settings for custom factories with different argument signatures or fixed generated target graphs. Each entry names the formal parameters in order and identifies the name, command, and optionally branching pattern parameters. Package-qualified names such as `mypackage::tar_example` are supported.
 
-For example, suppose a project defines a factory `tar_stage_path(name, stage, path, ...)` that creates one target named by `name`, whose command uses the expression supplied as `path`. In **Preferences: Open Workspace Settings (JSON)**, add:
+For example, suppose a project defines a factory `tar_custom_file(name, stage, path, ...)` that creates one target named by `name`, whose command uses the expression supplied as `path`. In **Preferences: Open Workspace Settings (JSON)**, add:
 
 ```json
 {
   "tarborist.targetFactoryMappings": {
-    "tar_stage_path": {
+    "tar_custom_file": {
       "parameters": ["name", "stage", "path"],
       "name": "name",
       "command": "path"
@@ -283,7 +283,28 @@ For example, suppose a project defines a factory `tar_stage_path(name, stage, pa
 }
 ```
 
-This is an illustrative signature; match the actual factory's formal parameters. For example, `tar_stage_path(file, "raw", source_path)` creates a graph node for `file` with a dependency on the target `source_path` if defined. Exact named arguments are matched before positional ones; use full parameter names rather than partial matching. Mappings apply to static indexing, navigation, dependency graphs, completions and supported `tar_map()` templates. The CLI request JSON also accepts `targetFactoryMappings`. Settings changes trigger reindexing. The mapping does not execute R or discover dependencies from arbitrary factory bodies, and it does not support factories that generate multiple targets. Keep the existing simple name list for factories that already match `tar_target()`.
+This is an illustrative signature; match the actual factory's formal parameters. For example, `tar_custom_file(file, "raw", source_path)` creates a graph node for `file` with a dependency on the target `source_path` if defined. Exact named arguments are matched before positional ones; use full parameter names rather than partial matching. Mappings apply to static indexing, navigation, dependency graphs, completions and supported `tar_map()` templates. The CLI request JSON also accepts `targetFactoryMappings`. Settings changes trigger reindexing. The mapping does not execute R or discover dependencies from arbitrary factory bodies,. Keep the existing simple name list for factories that already match `tar_target()`.
+
+For a factory that returns several targets with fixed names relative to its name argument, use `outputs` instead of `command` / `pattern`. Each output is named by appending its `suffix` to the base name (use an empty string for the base target itself). `dependsOn` lists sibling suffixes, not full names. An optional `outputClass` sets the declared class displayed in the graph.
+
+```json
+{
+  "tarborist.targetFactoryMappings": {
+    "tar_custom_group": {
+      "parameters": ["name", "config"],
+      "name": "name",
+      "outputs": [
+        {"suffix": "_prepare"},
+        {"suffix": "_validate", "dependsOn": ["_prepare"]},
+        {"suffix": "", "dependsOn": ["_validate"], "outputClass": "character"}
+      ]
+    }
+  }
+}
+```
+
+A call `tar_custom_group(result, "example")` produces `result_prepare → result_validate → result`. The generated nodes point back to the factory call, and their declared edges participate in normal graph status, navigation and dependency analysis. Tarborist does not invent commands for these nodes or infer dependencies from factory arguments. Only fixed sibling graphs are supported; multi-target mappings require a direct call with an explicit base name (including within supported `tar_map()` lists where row suffixes are appended to all generated names).
+
 
 - `tarborist.targetHeatmap.enabled`: turn on editor background highlighting for target definition names based on target graph or `_targets/meta/meta` metadata.
 - `tarborist.targetHeatmap.metric`: choose whether the heatmap is based on direct descendant count, target output `size`, or build `runtime`. Defaults to direct descendant count.

@@ -354,6 +354,7 @@ function resolveLiveCompletionRegion(index, document, position, tree) {
   }
 
   const mapping = getTargetFactoryMapping(factoryCall, mappings);
+  if (mapping?.outputs) return null;
   const assignedName = mapping && findAncestor(factoryCall.parent, (candidate) =>
     candidate.type === "call" && matchesCall(candidate, ASSIGN_CALLS)) && getAssignedFactoryName(factoryCall);
   const mapped = mapping && getMappedFactoryArguments(factoryCall, mapping, Boolean(assignedName));
