@@ -238,6 +238,7 @@
   },
   "scripts": {
     "test": "node --test test/unit/*.test.js",
+    "test:graph": "node --test test/browser/*.test.js",
     "graph": "node scripts/pipeline-graph.js"
   },
   "dependencies": {
@@ -248,6 +249,7 @@
   },
   "devDependencies": {
     "@types/vscode": "^1.96.0",
-    "@vscode/vsce": "^3.7.1"
+    "@vscode/vsce": "^3.7.1",
+    "playwright": "1.62.1"
   }
 }

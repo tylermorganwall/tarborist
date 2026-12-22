@@ -326,6 +326,14 @@ npm test
 ./node_modules/.bin/vsce package
 ```
 
+Run the graph interaction tests separately in headless Chromium. They load the
+standalone graph and simulate activity messages from the editor.
+
+```sh
+npx playwright install chromium --only-shell
+npm run test:graph
+```
+
 ## Extension API: target-read highlights
 
 Another Positron or VS Code extension can highlight target reads in a Tarborist graph in the same window. Pass the absolute host path of the graph's workspace and the exact names of the targets. Unmatched names have no effect. Each call replaces the previous highlight set; pass an empty array to clear it.
