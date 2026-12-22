@@ -595,8 +595,9 @@ const commandHyphenation = (() => {
   let svg = viewport.querySelector("svg");
   const state = {
     selected: new Set(), inspected: null, inspectedGroup: null,
-    search: "", group: "", pan: null, suppressGroupClick: false, busy: false, contextMenu: null
+    search: "", group: "", pan: null, suppressGraphClick: false, busy: false, contextMenu: null
   };
+  let spaceGesture;
   let originalBox = [0, 0, 1, 1];
   let viewBox = originalBox.slice();
   let layoutWorker;
@@ -1677,8 +1678,7 @@ const commandHyphenation = (() => {
     nodeElements.clear();
     edgeElements.clear();
     groupElements.clear();
-    state.pan = null;
-    viewport.classList.remove("is-panning");
+    finishPan();
     elements["pipeline-summary"].textContent = `${relativeFile(graph.rootFile)} / ${upstreamTargets.length ? `${nodes.size} of ${fullGraph.nodes.length}` : nodes.size} targets / ${graph.edges.length} dependencies / ${groups.size} subpipelines`;
     elements["empty-graph"].hidden = nodes.size > 0;
     svg?.toggleAttribute("hidden", nodes.size === 0);
@@ -1783,7 +1783,7 @@ const commandHyphenation = (() => {
           event.preventDefault();
           event.stopPropagation();
           openContextMenu(id);
-        } else if (event.key === "Enter" || event.key === " ") {
+        } else if (event.key === "Enter") {
           event.preventDefault();
           selectTarget(id, event.shiftKey);
         }
@@ -1829,7 +1829,7 @@ const commandHyphenation = (() => {
           selectGroup(group.key);
         });
         element.addEventListener("keydown", (event) => {
-          if (event.target === element && (event.key === "Enter" || event.key === " ")) {
+          if (event.target === element && event.key === "Enter") {
             event.preventDefault();
             event.stopPropagation();
             selectGroup(group.key);
@@ -1877,54 +1877,99 @@ const commandHyphenation = (() => {
       zoom(Math.exp(Math.max(-.4, Math.min(.4, event.deltaY * .001))), pointAt(event.clientX, event.clientY));
     }
   }, { passive: false });
-  viewport.addEventListener("pointerdown", (event) => {
-    state.suppressGroupClick = false;
-    if (!svg || event.button !== 0 || event.target.closest(".node")) {
-      return;
+  function finishPan() {
+    const pan = state.pan;
+    if (!pan) return;
+    state.pan = null;
+    state.suppressGraphClick = pan.moved || pan.withSpace;
+    viewport.classList.remove("is-panning");
+    if (viewport.hasPointerCapture(pan.pointerId)) {
+      viewport.releasePointerCapture(pan.pointerId);
     }
-    pauseActivityFocus();
-    state.pan = { x: event.clientX, y: event.clientY, box: viewBox.slice(), matrix: svg.getScreenCTM().inverse(), moved: false };
+  }
+
+  function releaseSpace() {
+    const gesture = spaceGesture;
+    spaceGesture = undefined;
+    viewport.classList.remove("is-space-pan");
+    if (state.pan?.withSpace) finishPan();
+    return gesture;
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if (event.code !== "Space" || event.ctrlKey || event.metaKey || event.altKey
+        || event.target.closest?.('input, textarea, select, button, a[href], [contenteditable]:not([contenteditable="false"])')) return;
+    const inGraph = viewport.contains(event.target);
+    if (!inGraph && !viewport.matches(":hover")) return;
+    event.preventDefault();
+    if (!spaceGesture && !event.repeat) {
+      // Space still activates a focused target or group when there is no drag.
+      spaceGesture = { focused: inGraph ? event.target.closest?.(".node, .cluster") : null, used: false };
+      viewport.classList.add("is-space-pan");
+    }
+  });
+  document.addEventListener("keyup", (event) => {
+    if (event.code !== "Space" || !spaceGesture) return;
+    const { focused, used } = releaseSpace();
+    if (!used && focused && focused === document.activeElement && viewport.contains(focused)) {
+      state.suppressGraphClick = false;
+      focused.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: event.shiftKey }));
+    }
+  });
+  window.addEventListener("blur", () => {
+    releaseSpace();
+    finishPan();
+  });
+
+  viewport.addEventListener("pointerdown", (event) => {
+    if (state.pan) return;
+    state.suppressGraphClick = false;
+    if (!svg || event.button !== 0 || (!spaceGesture && event.target.closest(".node"))) return;
+    const matrix = svg.getScreenCTM();
+    if (!matrix) return;
+    state.pan = { pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+      box: viewBox.slice(), matrix: matrix.inverse(), moved: false, withSpace: Boolean(spaceGesture) };
+    if (spaceGesture) {
+      spaceGesture.used = true;
+      event.preventDefault();
+      viewport.setPointerCapture(event.pointerId);
+    } else {
+      pauseActivityFocus();
+    }
   });
   viewport.addEventListener("pointermove", (event) => {
-    if (!state.pan) {
-      return;
-    }
+    const pan = state.pan;
+    if (!pan || pan.pointerId !== event.pointerId) return;
     if (!(event.buttons & 1)) {
-      state.pan = null;
-      viewport.classList.remove("is-panning");
+      finishPan();
       return;
     }
-    const dx = event.clientX - state.pan.x;
-    const dy = event.clientY - state.pan.y;
-    if (!state.pan.moved && Math.hypot(dx, dy) < 4) {
-      return;
-    }
-    if (!state.pan.moved) {
-      state.pan.moved = true;
-      viewport.setPointerCapture(event.pointerId);
+    const dx = event.clientX - pan.x;
+    const dy = event.clientY - pan.y;
+    if (!pan.moved && Math.hypot(dx, dy) < 4) return;
+    if (!pan.moved) {
+      pan.moved = true;
+      pauseActivityFocus();
+      if (!viewport.hasPointerCapture(event.pointerId)) viewport.setPointerCapture(event.pointerId);
       viewport.classList.add("is-panning");
     }
     setViewBox([
-      state.pan.box[0] - dx * state.pan.matrix.a - dy * state.pan.matrix.c,
-      state.pan.box[1] - dx * state.pan.matrix.b - dy * state.pan.matrix.d,
-      state.pan.box[2],
-      state.pan.box[3]
+      pan.box[0] - dx * pan.matrix.a - dy * pan.matrix.c,
+      pan.box[1] - dx * pan.matrix.b - dy * pan.matrix.d,
+      pan.box[2],
+      pan.box[3]
     ]);
   });
   for (const eventName of ["pointerup", "pointercancel", "lostpointercapture"]) {
-    viewport.addEventListener(eventName, () => {
-      if (state.pan) {
-        state.suppressGroupClick = state.pan.moved;
-      }
-      state.pan = null;
-      viewport.classList.remove("is-panning");
+    viewport.addEventListener(eventName, (event) => {
+      if (state.pan?.pointerId === event.pointerId) finishPan();
     });
   }
   viewport.addEventListener("click", (event) => {
-    if (state.suppressGroupClick) {
+    if (state.suppressGraphClick) {
       event.preventDefault();
       event.stopPropagation();
-      state.suppressGroupClick = false;
+      state.suppressGraphClick = false;
     }
   }, true);
   viewport.addEventListener("keydown", (event) => {

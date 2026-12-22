@@ -139,7 +139,8 @@ input::placeholder { color: var(--muted); opacity: .8; }
 .graph-status.is-error { color: var(--vscode-errorForeground, #a53e31); }
 .graph-stage { position: relative; isolation: isolate; display: flex; flex-direction: column; flex: 1; min-height: 170px; min-width: 0; }
 .graph-viewport { position: relative; flex: 1; overflow: hidden; min-height: 170px; background: #fbfcfd; cursor: grab; touch-action: none; }
-.graph-viewport.is-panning { cursor: grabbing; }
+.graph-viewport.is-space-pan :is(.node, .cluster) { cursor: grab; }
+.graph-viewport.is-panning, .graph-viewport.is-panning :is(.node, .cluster) { cursor: grabbing; }
 .graph-viewport > svg { display: block; width: 100%; height: 100%; }
 .graph-viewport .node { cursor: pointer; user-select: none; }
 .graph-viewport .cluster { cursor: pointer; user-select: none; }

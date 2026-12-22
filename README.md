@@ -116,7 +116,7 @@ and the arrows still connect individual targets across subpipelines. Open **?** 
 - **Flow dots** show the direction from each input to the target that depends on it. Toggle them off to pause the motion; reduced-motion preferences also turn them off.
 - In Positron or VS Code, turn on **Live refresh** to rescan the pipeline every 10 seconds while the graph is visible. It includes unsaved editor changes and updates the graph when the static analysis changes, without running targets. Your selection, filters, and zoom are kept when possible.
 - In **Graph appearance**, turn on **Follow active targets** to frame running or dispatched targets and highlighted target reads together. Dragging, zooming or using Fit pauses following until the activity changes. If no targets are active, the view stays put.
-- Drag to pan, scroll to zoom, and use **Fit** to see the whole graph.
+- Drag the background or hold Space and drag from a target to pan. Scroll to zoom, and use **Fit** to see the whole graph.
 - Search by target name or focus on a subpipeline.
 - Select a target to inspect its command and direct dependencies/dependents.
 - Hold **Shift** and click other targets to add or remove them from the
