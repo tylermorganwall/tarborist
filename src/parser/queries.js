@@ -86,7 +86,7 @@ const TAR_MAP_CONTROL_ARGUMENTS = new Set([
   "delimiter"
 ]);
 
-function createDirectTargetCalls(additionalCallNames = []) {
+function createDirectTargetCalls(additionalCallNames = [], mappings = new Map()) {
   const names = new Set(DIRECT_TARGET_CALLS);
 
   for (const value of additionalCallNames || []) {
@@ -102,6 +102,7 @@ function createDirectTargetCalls(additionalCallNames = []) {
     names.add(trimmed);
   }
 
+  for (const name of mappings.keys()) names.add(name);
   return names;
 }
 

@@ -17,6 +17,7 @@ const {
 } = require("../parser/ast");
 const { isParserUnavailableError, parseText, runParserOperation } = require("../parser/treeSitter");
 const {
+  ASSIGN_CALLS,
   COMBINE_CALLS,
   createDirectTargetCalls,
   MAP_CALLS,
@@ -27,7 +28,7 @@ const {
   TARGET_READ_CALLS,
   TARGET_READ_RAW_CALLS
 } = require("../parser/queries");
-const { extractTargetName } = require("../index/targetFactories");
+const { createTargetFactoryMappings, extractTargetName, getTargetFactoryMapping, getMappedFactoryArguments } = require("../index/targetFactories");
 const { formatLocation, normalizeFile } = require("../util/paths");
 const { comparePositions, containsPosition, rangeFromNode } = require("../util/ranges");
 const { toVsCodeRange } = require("../util/vscode");
@@ -221,10 +222,11 @@ function determineInsertContext(document, position, tree) {
   };
 }
 
-function getConfiguredDirectTargetCalls() {
-  const config = vscode.workspace.getConfiguration("tarborist");
+function getConfiguredDirectTargetCalls(uri) {
+  const config = vscode.workspace.getConfiguration("tarborist", uri);
   const configuredFactories = config.get("additionalSingleTargetFactories", []);
-  return createDirectTargetCalls(Array.isArray(configuredFactories) ? configuredFactories : []);
+  const mappings = createTargetFactoryMappings(config.get("targetFactoryMappings", {}));
+  return { mappings, directTargetCalls: createDirectTargetCalls(Array.isArray(configuredFactories) ? configuredFactories : [], mappings) };
 }
 
 function getFactoryArguments(callNode) {
@@ -328,7 +330,7 @@ function resolveLiveCompletionRegion(index, document, position, tree) {
     return null;
   }
 
-  const directTargetCalls = getConfiguredDirectTargetCalls();
+  const { directTargetCalls, mappings } = getConfiguredDirectTargetCalls(document.uri);
   const factoryCall = findAncestor(node, (candidate) => {
     if (!candidate || candidate.type !== "call") {
       return false;
@@ -351,7 +353,15 @@ function resolveLiveCompletionRegion(index, document, position, tree) {
     return null;
   }
 
-  const { commandArgument, explicitNameArgument, patternArgument } = getFactoryArguments(factoryCall);
+  const mapping = getTargetFactoryMapping(factoryCall, mappings);
+  if (mapping?.outputs) return null;
+  const assignedName = mapping && findAncestor(factoryCall.parent, (candidate) =>
+    candidate.type === "call" && matchesCall(candidate, ASSIGN_CALLS)) && getAssignedFactoryName(factoryCall);
+  const mapped = mapping && getMappedFactoryArguments(factoryCall, mapping, Boolean(assignedName));
+  if (mapping && !mapped) return null;
+  const { commandArgument, explicitNameArgument, patternArgument } = mapping
+    ? { ...mapped, explicitNameArgument: mapped.nameArgument }
+    : getFactoryArguments(factoryCall);
   let kind = null;
   let liveRange = null;
 
@@ -367,7 +377,7 @@ function resolveLiveCompletionRegion(index, document, position, tree) {
     return null;
   }
 
-  const targetName = extractTargetName(explicitNameArgument && explicitNameArgument.value) || getAssignedFactoryName(factoryCall);
+  const targetName = extractTargetName(explicitNameArgument && explicitNameArgument.value) || (mapping ? assignedName : getAssignedFactoryName(factoryCall));
   if (!targetName) {
     return null;
   }

@@ -15,7 +15,7 @@ const {
 const { DIRECT_TARGET_CALLS, TAR_MAP_CONTROL_ARGUMENTS } = require("../parser/queries");
 const { rangeFromNode } = require("../util/ranges");
 const { resolveStaticTableRows } = require("./staticTable");
-const { parseTarTargetCall } = require("./targetFactories");
+const { getTargetFactoryMapping, parseTarTargetCall, parseMappedTargetList } = require("./targetFactories");
 
 function parseNameColumns(node, availableColumns) {
   const current = unwrapNode(node);
@@ -64,7 +64,7 @@ function parseNameColumns(node, availableColumns) {
   return availableColumns;
 }
 
-function collectTemplateTargets(node, file, directTargetCalls, diagnostics) {
+function collectTemplateTargets(node, file, directTargetCalls, diagnostics, factoryMappings) {
   const current = unwrapNode(node);
   if (!current) {
     return [];
@@ -75,9 +75,9 @@ function collectTemplateTargets(node, file, directTargetCalls, diagnostics) {
   }
 
   if (matchesCall(current, directTargetCalls)) {
-    const parsed = parseTarTargetCall(current, file, {
-      origin: "tar_target"
-    });
+    const mapping = getTargetFactoryMapping(current, factoryMappings);
+    const parsed = mapping?.outputs ? parseMappedTargetList(current, file, mapping)
+      : parseTarTargetCall(current, file, { mapping, origin: "tar_target" });
 
     if (!parsed.ok) {
       diagnostics.push({
@@ -88,13 +88,13 @@ function collectTemplateTargets(node, file, directTargetCalls, diagnostics) {
       return [];
     }
 
-    return [parsed.target];
+    return parsed.targets || [parsed.target];
   }
 
   if (matchesCall(current, new Set(["list"]))) {
     const targets = [];
     for (const argument of unpackArguments(current)) {
-      targets.push(...collectTemplateTargets(argument.value, file, directTargetCalls, diagnostics));
+      targets.push(...collectTemplateTargets(argument.value, file, directTargetCalls, diagnostics, factoryMappings));
     }
 
     return targets;
@@ -112,7 +112,7 @@ function resolveTarMapRows(node, env) {
   return resolveStaticTableRows(node, env);
 }
 
-function expandTarMap(callNode, file, env = new Map(), directTargetCalls = DIRECT_TARGET_CALLS) {
+function expandTarMap(callNode, file, env = new Map(), directTargetCalls = DIRECT_TARGET_CALLS, factoryMappings = new Map()) {
   // Expand the generator without evaluating NSE: derive rows, generate names,
   // and attach binding metadata for hover/ref extraction later.
   const diagnostics = [];
@@ -170,7 +170,7 @@ function expandTarMap(callNode, file, env = new Map(), directTargetCalls = DIREC
 
   const templateTargets = [];
   for (const argument of templateArguments) {
-    templateTargets.push(...collectTemplateTargets(argument.value, file, directTargetCalls, diagnostics));
+    templateTargets.push(...collectTemplateTargets(argument.value, file, directTargetCalls, diagnostics, factoryMappings));
   }
 
   if (!templateTargets.length) {
@@ -214,6 +214,8 @@ function expandTarMap(callNode, file, env = new Map(), directTargetCalls = DIREC
 
       generatedTargets.push({
         name: generatedName,
+        ...(templateTarget.outputClass ? { outputClass: templateTarget.outputClass } : {}),
+        ...(templateTarget.description ? { description: templateTarget.description } : {}),
         file,
         nameRange: templateTarget.nameRange,
         fullRange: rangeFromNode(callNode),
@@ -231,6 +233,9 @@ function expandTarMap(callNode, file, env = new Map(), directTargetCalls = DIREC
         _analysis: {
           bindings: row,
           commandNode: templateTarget._analysis.commandNode,
+          externalRefs: (templateTarget._analysis.externalRefs || []).map((ref) => ({
+            ...ref, targetName: templateNameMap[ref.targetName] || ref.targetName
+          })),
           patternNode: templateTarget._analysis.patternNode,
           templateName: templateTarget.name,
           templateNameMap

@@ -5,7 +5,7 @@
   "description": "Static analysis for navigating and debugging complex R targets pipelines",
   "icon": "tarborist.png",
   "license": "GPL-3.0-or-later",
-  "version": "0.25.0",
+  "version": "0.25.2",
   "repository": {
     "type": "git",
     "url": "https://github.com/tylermorganwall/tarborist.git"
@@ -44,6 +44,62 @@
             "type": "string"
           },
           "markdownDescription": "Additional `tar_target()`-like factory names to treat as single-target factories during static analysis. Use this only for factories that create exactly one target and follow the same `name` / `command` / `pattern` shape as `tar_target()`, for example `tar_parquet`."
+        },
+        "tarborist.targetFactoryMappings": {
+          "type": "object",
+          "scope": "resource",
+          "default": {},
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "parameters",
+              "name"
+            ],
+            "oneOf": [
+              { "required": ["command"], "not": { "required": ["outputs"] } },
+              { "required": ["outputs"], "not": { "anyOf": [{"required": ["command"]}, {"required": ["pattern"]}] } }
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "parameters": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "uniqueItems": true,
+                "minItems": 1,
+                "description": "Formal parameter names in declaration order."
+              },
+              "name": {
+                "type": "string",
+                "description": "Parameter containing the target name."
+              },
+              "command": {
+                "type": "string",
+                "description": "Parameter containing the expression to analyze for dependencies."
+              },
+              "pattern": {
+                "type": "string",
+                "description": "Optional parameter containing the dynamic branching pattern."
+              },
+              "outputs": {
+                "type": "array",
+                "minItems": 1,
+                "description": "Fixed internal target graph for factories returning multiple targets.",
+                "items": {
+                  "type": "object",
+                  "required": ["suffix"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "suffix": {"type": "string", "pattern": "^[A-Za-z0-9._]*$"},
+                    "dependsOn": {"type": "array", "items": {"type": "string"}},
+                    "outputClass": {"type": "string"}
+                  }
+                }
+              }
+            }
+          },
+          "markdownDescription": "Declarative mappings for user-defined factories, including single-target argument mappings and fixed multi-target graphs. Edit in settings.json. Tarborist never executes the factory to discover targets."
         },
         "tarborist.timeZone": {
           "type": "string",

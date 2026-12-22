@@ -158,7 +158,8 @@ class WorkspaceIndexManager {
       void this.refreshAll();
     }));
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => {
-      const affectsTargetFactories = event.affectsConfiguration("tarborist.additionalSingleTargetFactories");
+      const affectsTargetFactories = event.affectsConfiguration("tarborist.additionalSingleTargetFactories")
+        || event.affectsConfiguration("tarborist.targetFactoryMappings");
       const affectsTimeZone = event.affectsConfiguration("tarborist.timeZone");
       const affectsPipelineScript = event.affectsConfiguration("tarborist.pipelineScript");
       if (!affectsTargetFactories && !affectsTimeZone && !affectsPipelineScript) {
@@ -280,12 +281,13 @@ class WorkspaceIndexManager {
     return fs.readFileSync(normalized, "utf8");
   }
 
-  getResolverOptions() {
-    const config = vscode.workspace.getConfiguration("tarborist");
+  getResolverOptions(uri) {
+    const config = vscode.workspace.getConfiguration("tarborist", uri);
     const configuredFactories = config.get("additionalSingleTargetFactories", []);
 
     return {
-      additionalSingleTargetFactories: Array.isArray(configuredFactories) ? configuredFactories : []
+      additionalSingleTargetFactories: Array.isArray(configuredFactories) ? configuredFactories : [],
+      targetFactoryMappings: config.get("targetFactoryMappings", {})
     };
   }
 
@@ -581,7 +583,7 @@ class WorkspaceIndexManager {
                 return null;
               }
               return buildStaticWorkspaceIndex({
-                ...this.getResolverOptions(),
+                ...this.getResolverOptions(vscode.Uri.file(root)),
                 onDependency: (file) => dependencies.add(file),
                 readFile: (file) => this.readFile(file),
                 script,

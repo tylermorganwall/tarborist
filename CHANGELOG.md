@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.25.2
+
+- Allow custom factory mappings to declare a fixed list of generated targets and internal dependencies, including optional output classes.
+
+## 0.25.1
+
+- Add declarative custom single-target factory mappings via workspace or user settings, supporting different parameter names and order without executing R.
+
 ## 0.25.0
 
 - Hold Space and drag from a target to pan the graph. Release Space to end the drag; pressing Space without dragging still activates a focused target or subpipeline.

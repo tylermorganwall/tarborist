@@ -703,3 +703,125 @@ test("indexes tar_combine() upstream target arguments", () => {
 
   assert.deepEqual(refs.map((ref) => ref.targetName).sort(), ["first", "second"]);
 });
+
+test("custom factory mappings resolve named and positional arguments and graph edges", () => {
+  const targetFactoryMappings = {
+    "mypackage::tar_stage_path": {
+      parameters: ["stage", "target_name", "path", "branch"],
+      name: "target_name", command: "path", pattern: "branch"
+    }
+  };
+  withTemporaryIndex(`list(
+    tar_target(source_path, "input.csv"),
+    tar_target(stage, "unrelated"),
+    mypackage::tar_stage_path("raw", staged_file, source_path),
+    mypackage::tar_stage_path(target_name = next_file, "raw", path = staged_file),
+    mypackage::tar_stage_path(path = next_file, stage = "raw", target_name = output, branch = map(next_file)),
+    tar_map(values = list(day = c("one", "two")),
+      mypackage::tar_stage_path("raw", daily, output))
+  )`, (index) => {
+    assert.equal(index.partial, false);
+    assert.deepEqual([...index.targets.keys()], ["source_path", "stage", "staged_file", "next_file", "output", "daily_one", "daily_two"]);
+    for (const [from, to] of [["source_path", "staged_file"], ["staged_file", "next_file"], ["next_file", "output"], ["output", "daily_one"], ["output", "daily_two"]]) {
+      assert.ok(index.refs.some(ref => ref.targetName === from && ref.enclosingTarget === to), to);
+    }
+    assert.ok(!index.refs.some(ref => ref.targetName === "stage"));
+    assert.ok(index.targets.get("output").patternRange);
+  }, { targetFactoryMappings });
+});
+
+test("invalid custom mappings do not override built-ins or fabricate targets", () => {
+  const targetFactoryMappings = {
+    tar_target: {parameters: ["path", "name"], name: "name", command: "path"},
+    tar_invalid: {parameters: ["name", "path"], name: "name", command: "missing"},
+    tar_stage_path: {parameters: ["name", "path"], name: "name", command: "path"}
+  };
+  withTemporaryIndex(`list(tar_target(source_path, 1), tar_invalid(fake, source_path),
+    tar_stage_path(partial, pa = source_path), other::tar_stage_path(valid, source_path))`, (index) => {
+    assert.equal(index.partial, true);
+    assert.deepEqual([...index.targets.keys()], ["source_path", "valid"]);
+  }, {targetFactoryMappings});
+});
+
+test("custom factory mappings support assignment and pipe placeholders", () => {
+  const targetFactoryMappings = {
+    tar_stage_path: {parameters: ["name", "path"], name: "name", command: "path"}
+  };
+  withTemporaryIndex(`tar_assign({
+    source_path <- tar_target("input.csv")
+    staged <- tar_stage_path(source_path)
+    final <- staged |> tar_stage_path(path = _)
+  })`, (index) => {
+    assert.equal(index.partial, false);
+    assert.deepEqual([...index.targets.keys()], ["source_path", "staged", "final"]);
+    assert.ok(index.refs.some(ref => ref.targetName === "source_path" && ref.enclosingTarget === "staged"));
+    assert.ok(index.refs.some(ref => ref.targetName === "staged" && ref.enclosingTarget === "final"));
+  }, {targetFactoryMappings});
+});
+
+test("workspace index refreshes when custom factory mappings change", async () => {
+  const { WorkspaceIndexManager, getConfigurationHandler } = loadWorkspaceIndexWithMockVscode();
+  const manager = new WorkspaceIndexManager(null);
+  let refreshCount = 0;
+  manager.refreshAll = async () => { refreshCount += 1; };
+  await manager.activate({subscriptions: {push() {}}});
+  getConfigurationHandler()({affectsConfiguration: (name) => name === "tarborist.targetFactoryMappings"});
+  assert.equal(refreshCount, 2);
+});
+
+test("multi-target mappings create all fixed sibling nodes, edges and downstream links", () => {
+  const targetFactoryMappings = {
+    tar_custom_group: {
+      parameters: ["name", "config"],
+      name: "name",
+      outputs: [
+        {suffix: "_prepare"},
+        {suffix: "_validate", dependsOn: ["_prepare"], outputClass: "list"},
+        {suffix: "", dependsOn: ["_prepare", "_validate"], outputClass: "character"}
+      ]
+    }
+  };
+  withTemporaryIndex(`list(
+    tar_target(config, "unrelated"),
+    tar_custom_group(config = "example", result),
+    tar_target(summary, length(result))
+  )`, (index) => {
+    assert.equal(index.partial, false);
+    assert.deepEqual([...index.targets.keys()], ["config", "result", "result_prepare", "result_validate", "summary"]);
+    const edges = index.refs.map(ref => [ref.targetName, ref.enclosingTarget].join(" -> ")).sort();
+    assert.deepEqual(edges, ["result -> summary", "result_prepare -> result", "result_prepare -> result_validate", "result_validate -> result"].sort());
+    assert.equal(index.targets.get("result_validate").outputClass, "list");
+    assert.ok(index.targets.get("result").generated);
+    assert.equal(index.targets.get("result").commandRange, null);
+    assert.equal(index.completionRegions.some(region => region.enclosingTargets.includes("result")), false);
+    assert.ok(index.refs.filter(ref => ref.enclosingTarget.startsWith("result")).every(ref => ref.synthetic));
+    assert.deepEqual(index.targets.get("result").nameRange, index.targets.get("result_prepare").nameRange);
+  }, {targetFactoryMappings});
+});
+
+test("multi-target mappings in tar_map preserve row-local dependencies", () => {
+  const targetFactoryMappings = {
+    tar_custom_group: {parameters: ["name"], name: "name", outputs: [
+      {suffix: "_prepare"},
+      {suffix: "", dependsOn: ["_prepare"]}
+    ]}
+  };
+  withTemporaryIndex(`tar_map(values = list(day = c("one", "two")), tar_custom_group(result))`, (index) => {
+    assert.equal(index.partial, false);
+    assert.deepEqual([...index.targets.keys()], ["result_one", "result_prepare_one", "result_two", "result_prepare_two"]);
+    assert.deepEqual(index.refs.map(ref => [ref.targetName, ref.enclosingTarget].join(" -> ")).sort(),
+      ["result_prepare_one -> result_one", "result_prepare_two -> result_two"]);
+  }, {targetFactoryMappings});
+});
+
+test("invalid multi-target mappings or unresolved names never invent graph nodes", () => {
+  const targetFactoryMappings = {
+    tar_duplicate: {parameters: ["name"], name: "name", outputs: [{suffix: ""}, {suffix: ""}]},
+    tar_missing: {parameters: ["name"], name: "name", outputs: [{suffix: "", dependsOn: ["_absent"]}]},
+    tar_custom_group: {parameters: ["name"], name: "name", outputs: [{suffix: ""}]}
+  };
+  withTemporaryIndex(`list(tar_target(good, 1), tar_duplicate(bad), tar_missing(bad2), tar_custom_group(paste0("a", "b")))`, (index) => {
+    assert.equal(index.partial, true);
+    assert.deepEqual([...index.targets.keys()], ["good"]);
+  }, {targetFactoryMappings});
+});
