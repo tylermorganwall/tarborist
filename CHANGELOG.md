@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.25.0
+
+- Hold Space and drag from a target to pan the graph. Release Space to end the drag; pressing Space without dragging still activates a focused target or subpipeline.
+
 ## 0.24.0
 
 - Add **Follow active targets** under **Graph appearance**. The graph pans and zooms to frame live running or dispatched targets and target-read highlights with a cubic ease-in-out tween. Manual navigation pauses following until the active set changes; reduced-motion mode skips the tween.
