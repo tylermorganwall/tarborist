@@ -152,7 +152,7 @@ function getPipelineGraphHtml({
       <p id="pipeline-progress-summary" class="graph-status pipeline-progress-summary" role="status" aria-live="polite" hidden></p>
       <p id="graph-status" class="graph-status" role="status" aria-live="polite" hidden></p>
       <div class="graph-stage">
-        <div id="graph-viewport" class="graph-viewport" tabindex="0" aria-label="Pipeline graph. Drag the background to pan. Scroll to zoom. Shift-click to select multiple targets. Right-click a target to open its definition. Select a subpipeline box to set its position and width.">
+        <div id="graph-viewport" class="graph-viewport" tabindex="0" aria-label="Pipeline graph. Drag the background or hold Space and drag from a target to pan. Scroll to zoom. Shift-click to select multiple targets. Right-click a target to open its definition. Select a subpipeline box to set its position and width.">
           ${svgMarkup}
           <div id="empty-graph" class="empty-graph" role="status"${viewGraph.nodes.length ? " hidden" : ""}>Empty pipeline</div>
         </div>
@@ -267,7 +267,7 @@ function getPipelineGraphHtml({
     </section>
     <section>
       <h3>Navigation and selection</h3>
-      <p>Drag to pan and scroll to zoom. When the graph has focus, use +, −, or 0 to zoom in, zoom out, or fit.</p>
+      <p>Drag the background or hold Space and drag from a target to pan. Scroll to zoom. When the graph has focus, use +, −, or 0 to zoom in, zoom out, or fit.</p>
       <p>Follow active targets in Graph appearance frames dispatched and running targets, plus any highlighted target reads. Manual panning, zooming or Fit pauses following until the shown activity changes. Reduced motion skips the animation.</p>
       <p>Shift-click to add or remove targets. Upstream only keeps the selection and all its dependencies. Exports use the displayed graph.</p>
       <p>Right-click a target to open its definition. With a target focused, press Shift+F10 for the same menu.</p>
