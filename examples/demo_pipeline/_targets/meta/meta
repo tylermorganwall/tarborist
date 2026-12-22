@@ -1,0 +1,8 @@
+name|type|data|command|depend|seed|path|time|size|bytes|format|repository|iteration|parent|children|seconds|warnings|error
+helper_multiplier|function|4904573af996a2c5
+cue_on_global|function|0301ba1aa0507a29
+selected_species|stem|571bce1669b414ea|2acb1d2db4db03ee|2c530c1562a7fbd1|-1155807053||t20809.0000233937s|s66b|66|rds|local|vector||selected_species_6c2c8356cf4f32c6*selected_species_e653f14ecfff20ea|0.008||
+raw_data|stem|3c1a6fb6574de847|46501a8109273ba2|2c530c1562a7fbd1|-1101284392||t20809.0000236662s|s168b|168|rds|local|vector|||0.005||
+fit_penguins_adelie|stem|b8368cc54c4f66f2|4e7cbb0a25babde1|2c530c1562a7fbd1|1632324326||t20809.0000238875s|s62b|62|rds|local|vector|||0||
+fit_penguins_gentoo|stem|8f341c734a5ddafe|3cb228c4d572779b|2c530c1562a7fbd1|-1473006835||t20809.0000239535s|s62b|62|rds|local|vector|||0||
+generated_report_lookup|stem||795ceeb963f34bc5|2c530c1562a7fbd1|75271086||t20809.0000242336s||0|rds|local|vector|||0.015||target generated_report_lookup attempted to run targets::tar_read_raw() to during a pipeline, which is unsupported except when format is 'file' and repository is 'local', or if you are reading from a data store that does not belong to the current pipeline. This is because functions like tar_read_raw() attempt to access or modify the local data store, which may not exist or be properly synced in certain situations. Also, please be aware that some functions like tar_make() and tar_destroy() should never run inside a target. Please find a different workaround for your use case.

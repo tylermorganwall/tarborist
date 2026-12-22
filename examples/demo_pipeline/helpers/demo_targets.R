@@ -9,8 +9,7 @@ cue_on_global = function(value) {
 scored_target = tar_target(
   scored_data,
   dplyr::mutate(filtered_data, score = helper_multiplier(value)),
-  cue = cue_on_global("yes"),
-  priority = 10
+  cue = cue_on_global("yes")
 )
 
 scoring_targets = list(
