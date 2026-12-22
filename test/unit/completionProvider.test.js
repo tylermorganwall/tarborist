@@ -40,8 +40,8 @@ function loadCompletionProviderWithMockVscode(options = {}) {
     workspace: {
       getConfiguration() {
         return {
-          get() {
-            return [];
+          get(name) {
+            return name === "targetFactoryMappings" ? options.targetFactoryMappings || {} : [];
           }
         };
       }
@@ -602,4 +602,22 @@ test("completion discards canceled requests and documents changed during index l
   current = initial;
   assert.deepEqual(await provider.provideCompletionItems(document, { line: 3, character: 25 }, { isCancellationRequested: true }), []);
   assert.equal(getParserStatistics().parses, before.parses);
+});
+
+test("live completion recognizes a mapped expression inside a named pipeline list", async () => {
+  const targetFactoryMappings = {
+    tar_stage_path: {parameters: ["name", "stage", "path"], name: "name", command: "path"}
+  };
+  const { TargetCompletionProvider } = loadCompletionProviderWithMockVscode({targetFactoryMappings});
+  const root = path.resolve(__dirname, "../fixtures/direct");
+  const file = path.join(root, "_targets.R");
+  const initial = 'pipeline <- list(tar_target(alpha, 1), tar_stage_path(bravo, "raw", alpha))\npipeline';
+  const index = buildStaticWorkspaceIndex({workspaceRoot: root, readFile: () => initial, targetFactoryMappings});
+  const live = `\n${initial}`;
+  const provider = new TargetCompletionProvider({getIndexForUri: async () => index, getWorkspaceRoot: () => root});
+  const items = await provider.provideCompletionItems(createDocument(live, file), {
+    line: 1, character: initial.lastIndexOf("alpha") + 3
+  });
+  assert.ok(items.some(item => item.label === "alpha"));
+  assert.ok(!items.some(item => item.label === "bravo"));
 });

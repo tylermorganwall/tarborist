@@ -93,3 +93,20 @@ test("CLI errors go to stderr with a failing exit status", () => {
 test("Graphviz errors reject without crashing the caller", async () => {
   await assert.rejects(renderGraphSvg("digraph { a -> }"), /syntax error/i);
 });
+
+test("CLI loads declarative custom target factory mappings from requests", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "custom-mapping-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const script = path.join(directory, "_targets.R");
+  fs.writeFileSync(script, 'list(tar_target(source_path, "input.csv"), tar_stage_path(staged, source_path))');
+  const request = {
+    script,
+    targetFactoryMappings: {
+      tar_stage_path: { parameters: ["name", "path"], name: "name", command: "path" }
+    }
+  };
+  const {graph} = await createPipelineGraph(request);
+  assert.deepEqual(graph.nodes.map(node => node.name), ["source_path", "staged"]);
+  assert.equal(graph.edges.length, 1);
+  await assert.rejects(createPipelineGraph({...request, targetFactoryMappings: {tar_stage_path: {name: "name"}}}), /Invalid targetFactoryMappings/);
+});

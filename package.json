@@ -5,7 +5,7 @@
   "description": "Static analysis for navigating and debugging complex R targets pipelines",
   "icon": "tarborist.png",
   "license": "GPL-3.0-or-later",
-  "version": "0.25.0",
+  "version": "0.25.1",
   "repository": {
     "type": "git",
     "url": "https://github.com/tylermorganwall/tarborist.git"
@@ -44,6 +44,44 @@
             "type": "string"
           },
           "markdownDescription": "Additional `tar_target()`-like factory names to treat as single-target factories during static analysis. Use this only for factories that create exactly one target and follow the same `name` / `command` / `pattern` shape as `tar_target()`, for example `tar_parquet`."
+        },
+        "tarborist.targetFactoryMappings": {
+          "type": "object",
+          "scope": "resource",
+          "default": {},
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "parameters",
+              "name",
+              "command"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "parameters": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "uniqueItems": true,
+                "minItems": 2,
+                "description": "Formal parameter names in declaration order."
+              },
+              "name": {
+                "type": "string",
+                "description": "Parameter containing the target name."
+              },
+              "command": {
+                "type": "string",
+                "description": "Parameter containing the expression to analyze for dependencies."
+              },
+              "pattern": {
+                "type": "string",
+                "description": "Optional parameter containing the dynamic branching pattern."
+              }
+            }
+          },
+          "markdownDescription": "Declarative mappings for user-defined single-target factories with different parameter names or order. Edit in settings.json. Tarborist never executes the factory to discover targets."
         },
         "tarborist.timeZone": {
           "type": "string",

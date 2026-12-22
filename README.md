@@ -267,6 +267,24 @@ required. Layout runs in a worker to keep the interface responsive.
 ## Optional settings
 
 - `tarborist.additionalSingleTargetFactories`: additional factory names to treat like `tar_target()` during static analysis. Built-in support already includes `tar_file()`, `tar_qs()`, and `tar_skip()`. Use this setting for extra single-target factories such as `tar_parquet()` that preserve the same `name` / `command` / `pattern` shape.
+- `tarborist.targetFactoryMappings`: a JSON object in user or workspace settings for custom factories that create one target but have a different argument signature. Each entry names the formal parameters in order and identifies the name, command, and optionally branching pattern parameters. Package-qualified names such as `mypackage::tar_example` are supported.
+
+For example, suppose a project defines a factory `tar_stage_path(name, stage, path, ...)` that creates one target named by `name`, whose command uses the expression supplied as `path`. In **Preferences: Open Workspace Settings (JSON)**, add:
+
+```json
+{
+  "tarborist.targetFactoryMappings": {
+    "tar_stage_path": {
+      "parameters": ["name", "stage", "path"],
+      "name": "name",
+      "command": "path"
+    }
+  }
+}
+```
+
+This is an illustrative signature; match the actual factory's formal parameters. For example, `tar_stage_path(file, "raw", source_path)` creates a graph node for `file` with a dependency on the target `source_path` if defined. Exact named arguments are matched before positional ones; use full parameter names rather than partial matching. Mappings apply to static indexing, navigation, dependency graphs, completions and supported `tar_map()` templates. The CLI request JSON also accepts `targetFactoryMappings`. Settings changes trigger reindexing. The mapping does not execute R or discover dependencies from arbitrary factory bodies, and it does not support factories that generate multiple targets. Keep the existing simple name list for factories that already match `tar_target()`.
+
 - `tarborist.targetHeatmap.enabled`: turn on editor background highlighting for target definition names based on target graph or `_targets/meta/meta` metadata.
 - `tarborist.targetHeatmap.metric`: choose whether the heatmap is based on direct descendant count, target output `size`, or build `runtime`. Defaults to direct descendant count.
 - `tarborist.targetHeatmap.minDirectDescendants` / `tarborist.targetHeatmap.minSizeBytes` / `tarborist.targetHeatmap.minRuntimeSeconds`: minimum values before any heatmap color is applied.

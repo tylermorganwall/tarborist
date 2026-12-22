@@ -15,7 +15,7 @@ const {
 const { DIRECT_TARGET_CALLS, TAR_MAP_CONTROL_ARGUMENTS } = require("../parser/queries");
 const { rangeFromNode } = require("../util/ranges");
 const { resolveStaticTableRows } = require("./staticTable");
-const { parseTarTargetCall } = require("./targetFactories");
+const { getTargetFactoryMapping, parseTarTargetCall } = require("./targetFactories");
 
 function parseNameColumns(node, availableColumns) {
   const current = unwrapNode(node);
@@ -64,7 +64,7 @@ function parseNameColumns(node, availableColumns) {
   return availableColumns;
 }
 
-function collectTemplateTargets(node, file, directTargetCalls, diagnostics) {
+function collectTemplateTargets(node, file, directTargetCalls, diagnostics, factoryMappings) {
   const current = unwrapNode(node);
   if (!current) {
     return [];
@@ -76,6 +76,7 @@ function collectTemplateTargets(node, file, directTargetCalls, diagnostics) {
 
   if (matchesCall(current, directTargetCalls)) {
     const parsed = parseTarTargetCall(current, file, {
+      mapping: getTargetFactoryMapping(current, factoryMappings),
       origin: "tar_target"
     });
 
@@ -94,7 +95,7 @@ function collectTemplateTargets(node, file, directTargetCalls, diagnostics) {
   if (matchesCall(current, new Set(["list"]))) {
     const targets = [];
     for (const argument of unpackArguments(current)) {
-      targets.push(...collectTemplateTargets(argument.value, file, directTargetCalls, diagnostics));
+      targets.push(...collectTemplateTargets(argument.value, file, directTargetCalls, diagnostics, factoryMappings));
     }
 
     return targets;
@@ -112,7 +113,7 @@ function resolveTarMapRows(node, env) {
   return resolveStaticTableRows(node, env);
 }
 
-function expandTarMap(callNode, file, env = new Map(), directTargetCalls = DIRECT_TARGET_CALLS) {
+function expandTarMap(callNode, file, env = new Map(), directTargetCalls = DIRECT_TARGET_CALLS, factoryMappings = new Map()) {
   // Expand the generator without evaluating NSE: derive rows, generate names,
   // and attach binding metadata for hover/ref extraction later.
   const diagnostics = [];
@@ -170,7 +171,7 @@ function expandTarMap(callNode, file, env = new Map(), directTargetCalls = DIREC
 
   const templateTargets = [];
   for (const argument of templateArguments) {
-    templateTargets.push(...collectTemplateTargets(argument.value, file, directTargetCalls, diagnostics));
+    templateTargets.push(...collectTemplateTargets(argument.value, file, directTargetCalls, diagnostics, factoryMappings));
   }
 
   if (!templateTargets.length) {

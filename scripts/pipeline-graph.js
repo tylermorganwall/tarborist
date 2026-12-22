@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { parseArgs } = require("node:util");
+const { createTargetFactoryMappings } = require("../src/index/targetFactories");
 const { buildStaticWorkspaceIndex } = require("../src/index/pipelineResolver");
 const { runParserOperation } = require("../src/parser/treeSitter");
 const { buildGroupedPipelineGraph, buildGraphDot, validateGraphLayout } = require("../src/visualization/pipelineGraph");
@@ -35,6 +36,12 @@ async function createPipelineGraph(request) {
     throw new TypeError("additionalSingleTargetFactories must be an array of factory names.");
   }
 
+  if (request.targetFactoryMappings !== undefined
+    && (!request.targetFactoryMappings || typeof request.targetFactoryMappings !== "object"
+      || Array.isArray(request.targetFactoryMappings)
+      || createTargetFactoryMappings(request.targetFactoryMappings).size !== Object.keys(request.targetFactoryMappings).length)) {
+    throw new TypeError("Invalid targetFactoryMappings: supply factory names and parameter mappings.");
+  }
   const script = path.resolve(request.script || "_targets.R");
   if (!fs.statSync(script).isFile()) {
     throw new Error(`Pipeline script is not a file: ${script}`);
@@ -43,7 +50,8 @@ async function createPipelineGraph(request) {
     script,
     workspaceRoot: path.dirname(script),
     readFile: (file) => fs.readFileSync(file, "utf8"),
-    additionalSingleTargetFactories: request.additionalSingleTargetFactories
+    additionalSingleTargetFactories: request.additionalSingleTargetFactories,
+    targetFactoryMappings: request.targetFactoryMappings
   }));
   const graph = buildGroupedPipelineGraph(index, request);
   const options = validateGraphLayout(graph, request);
