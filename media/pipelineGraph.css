@@ -108,25 +108,52 @@ input::placeholder { color: var(--muted); opacity: .8; }
 .graph-appearance > summary::after { content: "▾"; }
 .graph-appearance[open] > summary, .graph-appearance > summary:hover { background: var(--hover-bg); }
 .appearance-options {
-  position: absolute;
-  z-index: 3;
-  inset-inline-end: 0;
-  top: calc(100% + 6px);
-  width: min(255px, calc(100vw - 78px));
-  max-height: min(50vh, 340px);
+  position: fixed;
+  z-index: 10;
+  width: min(340px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
   overflow: auto;
   display: grid;
-  gap: 10px;
-  padding: 11px;
+  gap: 6px;
+  padding: 9px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel-bg);
   box-shadow: 0 6px 16px #0003;
 }
-.appearance-options .follow-activity-option { display: flex; align-items: center; gap: 7px; }
+.appearance-options > label:not(.follow-activity-option) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+.appearance-options input:not([type="checkbox"]), .appearance-options select {
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 7px;
+}
+.appearance-options .follow-activity-option {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
 .appearance-options .follow-activity-option[hidden] { display: none; }
-.appearance-options .follow-activity-option input { width: auto; margin: 0; }
-.appearance-options .zoom-controls > span { font-size: 10px; font-weight: 600; color: var(--muted); }
+.appearance-options .follow-activity-option input {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.appearance-options .zoom-controls { gap: 4px; flex-wrap: wrap; }
+.appearance-options .zoom-controls > span { flex: 1; min-width: 32px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.appearance-options .zoom-controls button { min-height: 28px; padding: 3px 8px; }
 .appearance-buttons { display: flex; flex-wrap: wrap; gap: 5px; }
 .appearance-buttons button { min-height: 28px; padding: 3px 7px; font-size: 11px; }
 .appearance-options p { margin: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
@@ -525,3 +552,38 @@ pre { max-height: 230px; overflow: auto; white-space: pre-wrap; overflow-wrap: a
   }
   #pipeline-run-counts { grid-column: 1 / -1; white-space: normal; text-align: center; }
 }
+
+
+/* Predicted cancellation is a source-based preview, not current-run evidence. */
+.graph-viewport .node[data-live-status="predicted-canceled"] .target-shape {
+  fill:#dde0e4;
+  stroke:#9aa0a8;
+}
+.graph-viewport .node[data-live-status="predicted-canceled"] text {
+  fill:#67717d;
+}
+.graph-viewport .node:is([data-live-status="running"],[data-live-status="completed"],[data-live-status="cached"],[data-live-status="built"],[data-live-status="dispatched"],[data-live-status="error"]) > g > a > text {
+  fill:#25334a;
+}
+
+.target-cancellation { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.875em; }
+
+
+.target-error {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--vscode-errorForeground, #b9474c);
+  font-size: .875em;
+  margin: 8px 0;
+}
+.graph-viewport .overview-node { cursor: pointer; }
+.graph-viewport .overview-node.is-group-selected .target-shape {
+  stroke: #4375ac;
+  stroke-width: 3;
+}
+
+/* Condensed group progress uses a white unfinished track, distinct green/blue
+   arcs, and a dark disc for contrast in both Positron themes. */
+.overview-donut { pointer-events: none; }
+.overview-donut-completed, .overview-donut-cached { stroke-linecap: butt; }
+.overview-donut-label { user-select: none; }

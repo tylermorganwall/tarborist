@@ -635,7 +635,8 @@ class PipelineGraphPanelController {
       // Omitted width fields preserve existing choices for older clients.
       const groupColumns = message.groupColumns === undefined ? entry.layoutOptions.groupColumns : message.groupColumns;
       const graphWidth = message.graphWidth === undefined ? entry.layoutOptions.graphWidth : message.graphWidth;
-      if (!graph || !["LR", "TB", "RL", "BT"].includes(direction)
+      const subpipelinesOnly = message.subpipelinesOnly === undefined ? entry.layoutOptions.subpipelinesOnly : message.subpipelinesOnly;
+      if ((subpipelinesOnly !== undefined && typeof subpipelinesOnly !== "boolean") || !graph || !["LR", "TB", "RL", "BT"].includes(direction)
         || [startGroup, endGroup].some((key) => key !== null && (typeof key !== "string" || !key.length))
         || !groupColumns || typeof groupColumns !== "object" || Array.isArray(groupColumns)
         || Object.values(groupColumns).some((columns) => !Number.isSafeInteger(columns) || columns < 1)
@@ -655,6 +656,8 @@ class PipelineGraphPanelController {
         return;
       }
       entry.layoutOptions = { ...entry.layoutOptions, direction, startGroup, endGroup, groupColumns, graphWidth };
+      if (subpipelinesOnly) entry.layoutOptions.subpipelinesOnly = true;
+      else delete entry.layoutOptions.subpipelinesOnly;
       await this.renderView(root, entry, graph);
       return;
     }

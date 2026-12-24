@@ -127,6 +127,9 @@
     if (!options || typeof options !== "object" || Array.isArray(options)) {
       throw new TypeError("Layout options must be an object.");
     }
+    if (options.subpipelinesOnly !== undefined && typeof options.subpipelinesOnly !== "boolean") {
+      throw new TypeError("subpipelinesOnly must be true or false.");
+    }
     const direction = options.direction === undefined ? "LR" : options.direction;
     if (!["LR", "TB", "RL", "BT"].includes(direction)) {
       throw new TypeError("direction must be LR, TB, RL, or BT.");
@@ -373,6 +376,161 @@
   }
 
   /** Render the same graph data as Graphviz DOT for both the webview and export. */
+  function graphNodeStatus(node) {
+    return node.predictedCancellation ? "predicted_canceled" : node.status;
+  }
+
+  function graphNodeLiveStatus(node, runState, observed) {
+    // Current-run evidence takes precedence over a source prediction;
+    // cached colors from a previous idle run do not.
+    if (node.predictedCancellation && (runState !== "running" || !observed || observed === "waiting")) return "predicted-canceled";
+    if (observed) return observed;
+    if (["last_error", "error", "errored"].includes(node.status)) return "error";
+    if (["built", "uptodate", "completed"].includes(node.status)) return "built";
+    return "";
+  }
+
+  function cancellationDescription(node) {
+    const guard = { true: "Cancellation guard: statically true", false: "Cancellation guard: statically false", unknown: "Cancellation guard: requires runtime evaluation" }[node.cancelGuard];
+    const predicted = node.predictedCancellation?.kind === "upstream"
+      ? "Predicted canceled: depends on " + node.predictedCancellation.target
+      : node.predictedCancellation ? "Predicted canceled when the guard runs" : "";
+    return [guard, predicted].filter(Boolean).join("\n");
+  }
+
+  function escapeDotHtml(value) {
+    return String(value).replace(/[\x00-\x1f]/g, " ").replace(/[&<>"]/g, (char) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char]);
+  }
+
+  function targetErrorDescription(node, observed) {
+    if (["running", "dispatched", "completed", "cached"].includes(observed)) return "";
+    const errored = observed === "error" || ["last_error", "error", "errored"].includes(node.status);
+    if (!errored) return "";
+    return typeof node.error === "string" && node.error.trim()
+      ? "Recorded error:\n" + node.error
+      : "Error reported; no error text is recorded yet.";
+  }
+
+  // Condense the displayed target graph into its top-level subpipelines.
+  // Nested targets belong to their containing top-level group, and ungrouped
+  // targets form one explicit box. Keep cross-group edges unique.
+  function buildSubpipelineOverview(graph) {
+    const groups = new Map(graph.groups.map((group, index) => [group.id, { ...group, colorIndex: group.colorIndex ?? index }]));
+    const ancestors = new Map();
+    function topGroup(id) {
+      if (id === null || id === undefined) return null;
+      const seen = new Set();
+      let current = id;
+      while (current !== null) {
+        if (ancestors.has(current)) { current = ancestors.get(current); break; }
+        if (seen.has(current) || !groups.has(current)) throw new TypeError("Invalid subpipeline hierarchy.");
+        seen.add(current);
+        const parent = groups.get(current).parentId;
+        if (parent === null) break;
+        current = parent;
+      }
+      for (const child of seen) ancestors.set(child, current);
+      return current;
+    }
+    const overview = new Map();
+    const membership = new Map();
+    for (const node of graph.nodes) {
+      const id = topGroup(node.groupId);
+      let box = overview.get(id);
+      if (!box) {
+        const group = groups.get(id);
+        box = { id: "summary_" + overview.size, groupId: id, key: group?.key ?? null,
+          label: group?.label ?? "Ungrouped targets", colorIndex: group?.colorIndex ?? 0,
+          targets: [] };
+        overview.set(id, box);
+      }
+      box.targets.push(node);
+      membership.set(node.id, box.id);
+    }
+    const edges = new Map();
+    for (const edge of graph.edges) {
+      const from = membership.get(edge.from), to = membership.get(edge.to);
+      if (!from || !to || from === to) continue;
+      const key = from + "->" + to;
+      if (!edges.has(key)) edges.set(key, { from, to, count: 0 });
+      edges.get(key).count++;
+    }
+    return { boxes: [...overview.values()], edges: [...edges.values()] };
+  }
+
+  function subpipelineRunLookup(run = {}) {
+    return {
+      live: run.state === "running",
+      completed: new Set(run.completed || []),
+      skipped: new Set(run.skipped || []),
+      active: new Set([...(run.active || []), ...(run.executing || []), ...(run.dispatched || [])]),
+      errored: new Set(run.errored || []),
+      canceled: new Set(run.canceled || [])
+    };
+  }
+
+  function subpipelineProgress(box, run = {}, graphSource = "static", lookup = subpipelineRunLookup(run)) {
+    const { live, completed, skipped, active, errored, canceled } = lookup;
+    const progress = { total: box.targets.length, completed: 0, cached: 0, active: 0, failed: 0, canceled: 0, predicted: 0, remaining: 0 };
+    for (const node of box.targets) {
+      const { name, status } = node;
+      if (live && active.has(name)) progress.active++;
+      else if (live && errored.has(name)) progress.failed++;
+      else if (live && completed.has(name)) progress.completed++;
+      else if (live && skipped.has(name)) progress.cached++;
+      else if (live && canceled.has(name)) progress.canceled++;
+      else if (node.predictedCancellation) progress.predicted++;
+      else if (!live && ["canceled", "cancelled"].includes(status)) progress.canceled++;
+      else if (!live && ["last_error", "errored", "error"].includes(status)) progress.failed++;
+      else if (!live && ["built", "last_warning", "completed"].includes(status)) progress.completed++;
+      else if (!live && ["uptodate", "skipped", "up to date", "up_to_date"].includes(status)) progress.cached++;
+    }
+    // Known and predicted cancellations are not work that needs to finish.
+    // Cached targets are settled, but keep them distinct from new completions.
+    progress.eligible = progress.total - progress.canceled - progress.predicted;
+    progress.remaining = progress.eligible - progress.completed - progress.cached;
+    progress.fraction = progress.eligible ? (progress.completed + progress.cached) / progress.eligible : null;
+    const digits = Math.max(1, String(progress.total).length);
+    progress.label = String(progress.remaining).padStart(digits, "\u00a0") + " remaining / " + progress.total;
+    progress.tooltip = [box.label, progress.remaining + " of " + progress.total + " targets remaining",
+      progress.fraction === null ? "No targets to run" : Math.round(progress.fraction * 100) + "% of eligible targets ready",
+      progress.completed + (live ? " completed this run" : graphSource === "network" ? " completed" : " previously built"),
+      progress.cached + " up to date", progress.active ? progress.active + " active" : "",
+      progress.failed ? progress.failed + " errored" : "", progress.canceled ? progress.canceled + " canceled" : "",
+      progress.predicted ? progress.predicted + " predicted canceled" : "",
+      !live && graphSource === "static" ? "Last recorded build preview; not a freshness check." : ""].filter(Boolean).join("\n");
+    return progress;
+  }
+
+  function subpipelineColors(box, progress) {
+    const [fill, outline] = box.groupId === null ? ["#ECEFF3","#AAB6C6"] : groupPaletteColors(box, box.colorIndex);
+    return {
+      fill: progress.predicted + progress.canceled === progress.total ? "#DDE0E4" : fill,
+      stroke: progress.failed ? "#B9474C" : progress.active ? "#00825D" :
+        progress.predicted + progress.canceled === progress.total ? "#9AA0A8" :
+        progress.remaining === 0 && progress.completed + progress.cached > 0 ? "#278451" : outline
+    };
+  }
+
+  function buildOverviewDot(graph, direction) {
+    const { boxes, edges } = buildSubpipelineOverview(graph);
+    const lines = ["digraph pipeline {", `  graph [rankdir=${direction}, bgcolor="transparent", nodesep=.85, ranksep=1.05, pad=".35,.65"];`,
+      '  node [shape=box, style="rounded,filled", fontname="Arial", fontsize=13, fontcolor="#25334A", margin=".24,.17", penwidth=1.4];',
+      '  edge [color="#7E8CA1", arrowsize=.75, penwidth=1.2];'];
+    for (const box of boxes) {
+      const progress = subpipelineProgress(box, {}, graph.graphSource);
+      const colors = subpipelineColors(box, progress);
+      const label = `<${escapeDotHtml(box.label)}<BR/><FONT FACE="Arial" POINT-SIZE="10">${escapeDotHtml(progress.label).replace(/\u00a0/g, "&#160;")}</FONT>>`;
+      lines.push(`  ${box.id} [id=${quoteDot(box.id)}, label=${label}, fillcolor=${quoteDot(colors.fill)}, color=${quoteDot(colors.stroke)}, tooltip=${quoteDot(progress.tooltip)}];`);
+    }
+    for (const edge of edges) {
+      lines.push(`  ${edge.from} -> ${edge.to} [tooltip=${quoteDot(edge.count + " target dependencies")}];`);
+    }
+    lines.push("}");
+    return lines.join("\n") + "\n";
+  }
+
   function buildGraphDot(graph, options = {}) {
     if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges) || !Array.isArray(graph.groups)) {
       throw new TypeError("graph must contain nodes, edges, and groups arrays.");
@@ -383,6 +541,7 @@
     if (options.scaleNodes !== undefined && typeof options.scaleNodes !== "boolean") {
       throw new TypeError("scaleNodes must be true or false.");
     }
+    if (options.subpipelinesOnly) return buildOverviewDot(graph, direction);
     const nodeIds = new Map(graph.nodes.map((node, position) => [node.id, `n${position}`]));
     const groupIds = new Map(graph.groups.map((group, position) => [group.id, `g${position}`]));
     const groupChildren = new Map([[null, []]]);
@@ -468,11 +627,19 @@
         const id = nodeIds.get(node.id);
         const degree = node.inDegree + node.outDegree;
         const scale = options.scaleNodes ? Math.sqrt(degree / maximumDegree) : 0;
-        const { color, label: statusText } = targetStatusAppearance(node.status, graph.graphSource);
+        const { color, label: statusText } = targetStatusAppearance(graphNodeStatus(node), graph.graphSource);
         const tooltip = `${node.name}\n${statusText}\n${node.inDegree} upstream, ${node.outDegree} downstream`
+          + (cancellationDescription(node) ? "\n" + cancellationDescription(node) : "")
+          + (targetErrorDescription(node) ? "\n" + targetErrorDescription(node) : "")
           + (node.file ? `\n${node.file}:${node.line}` : "");
-        output.push(`${contentIndent}${id} [id=${quoteDot(`node_${id}`)}, label=${quoteDot(node.name)}${node.objectType ? ', margin="0.42,0.10"' : ""},`);
-        output.push(`${contentIndent}  fillcolor=${quoteDot(color)}, tooltip=${quoteDot(tooltip)}, fontsize=${(11 + 4 * scale).toFixed(2)}, penwidth=${(1 + scale).toFixed(2)}];`);
+        // A smaller distinct text run reserves horizontal room in every
+        // renderer (DOT, SVG, offline HTML, and the editor webview).
+        const label = node.cancelGuard
+          ? `<${escapeDotHtml(node.name)}<FONT POINT-SIZE="9" COLOR="#65717D">&#160;?</FONT>>`
+          : quoteDot(node.name);
+        output.push(`${contentIndent}${id} [id=${quoteDot(`node_${id}`)}, label=${label}${node.objectType ? ', margin="0.42,0.10"' : ""},`);
+        const muted = node.predictedCancellation ? ', color="#9AA0A8", fontcolor="#67717D"' : "";
+        output.push(`${contentIndent}  fillcolor=${quoteDot(color)}${muted}, tooltip=${quoteDot(tooltip)}, fontsize=${(11 + 4 * scale).toFixed(2)}, penwidth=${(1 + scale).toFixed(2)}];`);
       }
       const children = groupChildren.get(entry.parentId);
       for (let position = children.length - 1; position >= 0; position -= 1) {
@@ -703,7 +870,7 @@
   const statusColors = {
     last_error: "#FADAD5", errored: "#FADAD5", error: "#FADAD5",
     last_warning: "#FFF0BD", warning: "#FFF0BD",
-    canceled: "#E4E7ED", cancelled: "#E4E7ED",
+    canceled: "#E4E7ED", cancelled: "#E4E7ED", predicted_canceled: "#DDE0E4",
     built: "#DCF0E2", uptodate: "#DCF0E2", completed: "#DCF0E2",
     unbuilt: "#E5EAF8", outdated: "#FBE4C5", missing: "#FBE4C5",
     started: "#DCF0E2", running: "#DCF0E2", queued: "#E9DFF8",
@@ -711,7 +878,8 @@
   };
   const statusLabels = {
     last_error: "Last build: error", last_warning: "Last build: warning",
-    built: "Previously built", unbuilt: "No recorded build", canceled: "Last run: canceled"
+    built: "Previously built", unbuilt: "No recorded build", canceled: "Last run: canceled",
+    predicted_canceled: "Predicted canceled"
   };
 
   function targetStatusAppearance(status = "unknown", source) {
@@ -721,7 +889,7 @@
     };
   }
 
-  const api = { groupPaletteColors, buildGraphDot, graphRunCounts, graphRunStyles, targetStatusAppearance, filterGraphUpstream, validateGraphLayout, renderGraphLayout };
+  const api = { targetErrorDescription, buildSubpipelineOverview, subpipelineRunLookup, subpipelineProgress, subpipelineColors, graphNodeStatus, graphNodeLiveStatus, cancellationDescription, groupPaletteColors, buildGraphDot, graphRunCounts, graphRunStyles, targetStatusAppearance, filterGraphUpstream, validateGraphLayout, renderGraphLayout };
   if (typeof module === "object" && module.exports) {
     module.exports = api;
   } else {

@@ -94,6 +94,7 @@ async function main(args = process.argv.slice(2)) {
       request: { type: "string" },
       format: { type: "string", default: "json" },
       output: { type: "string" },
+      "subpipelines-only": { type: "boolean" },
       help: { type: "boolean", short: "h" }
     }
   });
@@ -117,7 +118,7 @@ async function main(args = process.argv.slice(2)) {
   }
   const request = values.request
     ? JSON.parse(fs.readFileSync(values.request, "utf8"))
-    : { script: positionals[0] || "_targets.R" };
+    : { script: positionals[0] || "_targets.R", ...(values["subpipelines-only"] ? {subpipelinesOnly:true} : {}) };
   const result = await createPipelineGraph(request);
   const { graph, dot } = result;
   let output;
@@ -136,7 +137,7 @@ async function main(args = process.argv.slice(2)) {
       renderOptions: {
         direction: request.direction, scaleNodes: request.scaleNodes, legend: request.legend,
         startGroup: request.startGroup, endGroup: request.endGroup, groupColumns: request.groupColumns,
-        graphWidth: request.graphWidth
+        graphWidth: request.graphWidth, subpipelinesOnly: request.subpipelinesOnly
       },
       ...loadStandaloneGraphAssets()
     });

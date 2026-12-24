@@ -36,6 +36,7 @@ const { compareRanges, rangeFromNode, zeroRange } = require("../util/ranges");
 const { normalizeFile, pathExists, relativeFile } = require("../util/paths");
 const { analyzeFile } = require("./fileRecord");
 const { buildPipelineGraph } = require("./graph");
+const { scalarValue, annotateCancellation } = require("./cancellation");
 const { resolveImportCall } = require("./importResolver");
 const { scanQuartoDependencyRefs } = require("./quartoScanner");
 const { resolveStaticStrings } = require("./staticStrings");
@@ -2001,10 +2002,17 @@ function executeFile(file, state) {
   state.inProgress.add(normalizedFile);
 
   const env = new Map();
+  const staticScalars = new Map();
+  let scalarUncertain = false;
+  const invalidateScalars = () => { staticScalars.clear(); scalarUncertain = true; };
+  const staticValue = (node) => scalarValue(node, (name) => staticScalars.get(name),
+    (name) => env.has(name) || env.has("`" + name + "`"));
   let lastValue = initialValue;
 
   for (const statement of analysis.statements) {
     if (statement.kind === "assignment") {
+      const raw = statement.node.childForFieldName("rhs");
+      const scalar = staticValue(raw);
       const strings = resolveStaticStrings(statement.valueNode, env);
       const resolved = strings ? { kind: "StaticStrings", values: strings } : resolveTopLevelValue(
         statement.valueNode,
@@ -2020,6 +2028,12 @@ function executeFile(file, state) {
           range: rangeFromNode(statement.node)
         };
       }
+      if (scalar !== undefined) staticScalars.set(statement.symbol, scalar);
+      else {
+        staticScalars.delete(statement.symbol);
+        if (!["function_definition", "identifier", "null", "na", "integer", "float", "string", "true", "false"].includes(raw?.type) && !strings && !isPipelineLikeValue(resolved) && resolved.kind !== "StaticTable")
+          invalidateScalars();
+      }
       env.set(statement.symbol, resolved);
       if (isPipelineLikeValue(resolved)) {
         lastValue = resolved;
@@ -2028,6 +2042,7 @@ function executeFile(file, state) {
     }
 
     if (statement.kind === "malformedPipelineAssignment") {
+      staticScalars.delete(statement.symbol);
       const resolved = resolveMalformedPipelineCall(
         statement,
         env,
@@ -2050,6 +2065,7 @@ function executeFile(file, state) {
     }
 
     if (statement.kind === "columnAssignment") {
+      staticScalars.delete(statement.symbol);
       const existingValue = env.get(statement.symbol);
       const updatedValue = assignStaticTableColumn(existingValue, statement.columnName, statement.valueNode);
       if (updatedValue) {
@@ -2068,10 +2084,14 @@ function executeFile(file, state) {
 
       // Imported files contribute exported symbols that later expressions in the
       // current file can reference, just like source() would at runtime.
+      if (resolution.diagnostics.length) invalidateScalars();
       for (const edge of resolution.imports) {
         const importedRecord = executeFile(edge.toFile, state);
+        if (importedRecord.scalarUncertain) invalidateScalars();
         for (const [symbol, value] of importedRecord.exportedSymbols.entries()) {
           env.set(symbol, value);
+          if (importedRecord.staticScalars?.has(symbol)) staticScalars.set(symbol, importedRecord.staticScalars.get(symbol));
+          else staticScalars.delete(symbol);
         }
       }
       continue;
@@ -2083,8 +2103,16 @@ function executeFile(file, state) {
     }
 
     lastValue = resolveTopLevelValue(statement.node, env, state, normalizedFile);
+    // An unsupported statement may mutate the environment. Keep the usual
+    // package/targets setup calls and known scalar or pipeline expressions.
+    const callee = getCallName(statement.node);
+    if (!isPipelineLikeValue(lastValue) && staticValue(statement.node) === undefined &&
+      !["library", "base::library", "require", "base::require", "tar_option_set", "targets::tar_option_set", "tar_option_reset", "targets::tar_option_reset"].includes(callee))
+      invalidateScalars();
   }
 
+  record.staticScalars = staticScalars;
+  record.scalarUncertain = scalarUncertain;
   record.executed = true;
   record.exportedSymbols = new Map(env);
   record.lastValue = lastValue;
@@ -2232,6 +2260,7 @@ function buildWorkspaceSnapshot(options) {
   // against the actual pipeline target set.
   const refs = extractTargetRefs(targets);
   const graph = buildPipelineGraph(targets, refs);
+  annotateCancellation(targets, graph, rootRecord.staticScalars || new Map(), rootRecord.exportedSymbols);
   const completionTargets = collectAvailableTargets(rootRecord);
   const sameTargets = targets.size === completionTargets.size
     && [...targets].every(([name, target]) => completionTargets.get(name) === target);

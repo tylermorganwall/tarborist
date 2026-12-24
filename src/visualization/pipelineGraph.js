@@ -187,6 +187,7 @@ function buildGroupedPipelineGraph(index, options = {}) {
     }
 
     const meta = index.targetsMeta?.get(vertex.name);
+    const recordedError = network && typeof vertex.error === "string" ? vertex.error : meta?.error;
     const progress = index.targetsProgress?.get(vertex.name);
     let status = "unbuilt";
     if (network) {
@@ -232,6 +233,10 @@ function buildGroupedPipelineGraph(index, options = {}) {
       name: vertex.name,
       groupId: commonPath.length ? commonPath[commonPath.length - 1] : null,
       status,
+      ...(typeof recordedError === "string" && recordedError ? { error: recordedError } : {}),
+      ...(target?.cancelGuard ? { cancelGuard: target.cancelGuard } : {}),
+      // An authoritative R-supplied network retains its observed statuses.
+      ...(!network && target?.predictedCancellation ? { predictedCancellation: target.predictedCancellation } : {}),
       file: location?.file || null,
       line: location?.range ? location.range.start.line + 1 : null,
       character: location?.range ? location.range.start.character + 1 : null,

@@ -591,6 +591,8 @@ const commandHyphenation = (() => {
   let nextProgressClipId = 0;
   const edgeElements = new Map();
   const groupElements = new Map();
+  const overviewElements = new Map();
+  let overview = null;
   const viewport = elements["graph-viewport"];
   let svg = viewport.querySelector("svg");
   const state = {
@@ -660,10 +662,9 @@ const commandHyphenation = (() => {
     meter.setAttribute("aria-label", meter.title);
     for (const [id, element] of nodeElements) {
       const node = nodes.get(id);
-      const recorded = node.status;
-      const status = states.get(id) ?? (["last_error", "error", "errored"].includes(recorded) ? "error"
-        : ["built", "uptodate", "completed"].includes(recorded) ? "built" : "");
+      const status = globalThis.TarboristGraphModel.graphNodeLiveStatus(node, pipelineRun.state, states.get(id));
       element.dataset.liveStatus = status;
+      updateTargetTooltip(node, element, pipelineRun.state === "running" ? states.get(id) : undefined);
       const previous = previousNodeStates.get(node.name);
       previousNodeStates.set(node.name, status);
       if (previous === status) continue;
@@ -691,7 +692,124 @@ const commandHyphenation = (() => {
       element.classList.toggle("is-waiting", waiting.has(key));
     }
     drawTargetProgress();
+    updateOverviewProgress();
     scheduleActivityFocus();
+  }
+
+  function updateTargetTooltip(node, element, observed) {
+    const status = observed && observed !== "waiting" ? observed
+      : globalThis.TarboristGraphModel.targetStatusAppearance(
+        globalThis.TarboristGraphModel.graphNodeStatus(node), graph.graphSource).label;
+    const error = globalThis.TarboristGraphModel.targetErrorDescription(node, observed);
+    const details = [node.description, node.name, status,
+      globalThis.TarboristGraphModel.cancellationDescription(node), error,
+      node.file && `${relativeFile(node.file)}:${node.line || 1}`].filter(Boolean);
+    const title = element.querySelector("title");
+    if (title) title.textContent = details.join("\n");
+    const description = [node.description, objectTypeLabel(node), node.classWarning,
+      globalThis.TarboristGraphModel.cancellationDescription(node), error].filter(Boolean).join(" ");
+    if (description) element.setAttribute("aria-description", description);
+    else element.removeAttribute("aria-description");
+    if (node.id === state.inspected) {
+      elements["target-error"].textContent = error;
+      elements["target-error"].hidden = !error;
+    }
+  }
+
+  function updateOverviewProgress() {
+    if (!overview) return;
+    const lookup = globalThis.TarboristGraphModel.subpipelineRunLookup(pipelineRun);
+    for (const box of overview.boxes) {
+      const element = overviewElements.get(box.id);
+      if (!element) continue;
+      const progress = globalThis.TarboristGraphModel.subpipelineProgress(box, pipelineRun, graph.graphSource, lookup);
+      const colors = globalThis.TarboristGraphModel.subpipelineColors(box, progress);
+      const label = element.querySelector(".overview-remaining");
+      if (label) label.textContent = progress.label;
+      drawOverviewDonut(element, progress);
+      const shape = element.querySelector(".target-shape");
+      shape?.setAttribute("fill", colors.fill);
+      shape?.setAttribute("stroke", colors.stroke);
+      const title = element.querySelector("title");
+      if (title) title.textContent = progress.tooltip;
+      element.setAttribute("aria-label", progress.tooltip);
+      if (box.key && box.key === state.inspectedGroup) {
+        elements["selected-group-count"].textContent = `${progress.total} displayed targets, including nested subpipelines. ${progress.remaining} remaining.`;
+      }
+    }
+  }
+
+  // A persistent SVG badge above each condensed box. Its segments use only
+  // confirmed completed/cached counts and exclude canceled targets from work.
+  function drawOverviewDonut(element, progress) {
+    let donut = element.querySelector(".overview-donut");
+    if (!donut) {
+      const shape = element.querySelector(".target-shape");
+      if (!shape) return;
+      const box = shape.getBBox();
+      const cx = box.x + box.width / 2, cy = box.y - 20;
+      donut = progressSvg("g", {class: "overview-donut", transform: "translate(" + cx + " " + cy + ")", role: "img"});
+      const ring = {cx: 0, cy: 0, r: 13, "stroke-width": 4, fill: "none", pathLength: 100, transform: "rotate(-90)"};
+      donut.append(
+        progressSvg("circle", {cx: 0, cy: 0, r: 17, fill: "#26343d"}),
+        progressSvg("circle", {...ring, class: "overview-donut-track", stroke: "#ffffff"}),
+        progressSvg("circle", {...ring, class: "overview-donut-completed", stroke: "#55df8e"}),
+        progressSvg("circle", {...ring, class: "overview-donut-cached", stroke: "#81c9f8"}),
+        progressSvg("text", {class: "overview-donut-label", x: 0, y: 0, fill: "#ffffff",
+          "text-anchor": "middle", "dominant-baseline": "central",
+          "font-family": "Arial, sans-serif", "font-size": 8, "font-weight": 600})
+      );
+      element.append(donut);
+    }
+    const completed = progress.eligible ? 100 * progress.completed / progress.eligible : 0;
+    const cached = progress.eligible ? 100 * progress.cached / progress.eligible : 0;
+    const track = donut.querySelector(".overview-donut-track");
+    track.setAttribute("stroke", progress.eligible ? "#ffffff" : "#9aa0a8");
+    const completedArc = donut.querySelector(".overview-donut-completed");
+    completedArc.setAttribute("stroke-dasharray", completed + " " + (100 - completed));
+    completedArc.setAttribute("visibility", completed > 0 ? "visible" : "hidden");
+    const cachedArc = donut.querySelector(".overview-donut-cached");
+    cachedArc.setAttribute("stroke-dasharray", cached + " " + (100 - cached));
+    cachedArc.setAttribute("stroke-dashoffset", -completed);
+    cachedArc.setAttribute("visibility", cached > 0 ? "visible" : "hidden");
+    const text = progress.fraction === null ? "–" : Math.round(progress.fraction * 100) + "%";
+    donut.querySelector(".overview-donut-label").textContent = text;
+    donut.setAttribute("aria-label", progress.fraction === null ? "No eligible targets" : text + " ready: " +
+      progress.completed + " completed, " + progress.cached + " up to date, " + progress.remaining + " remaining");
+    donut.dataset.progress = progress.fraction === null ? "none" : String(progress.fraction);
+  }
+
+  function mountOverview() {
+    overview = globalThis.TarboristGraphModel.buildSubpipelineOverview(graph);
+    const byId = new Map(overview.boxes.map((box) => [box.id, box]));
+    for (const element of svg.querySelectorAll(".node")) {
+      const box = byId.get(element.id);
+      if (!box) continue;
+      overviewElements.set(box.id, element);
+      element.classList.add("overview-node");
+      element.querySelector("path, polygon, ellipse, rect")?.classList.add("target-shape");
+      const labels = element.querySelectorAll("text");
+      if (labels.length > 1) labels[labels.length - 1].classList.add("overview-remaining");
+      // Paint condensed nodes and badges above Graphviz dependency paths.
+      element.parentNode.appendChild(element);
+      const wrapper = element.querySelector(":scope > g > a");
+      wrapper?.removeAttributeNS("http://www.w3.org/1999/xlink", "title");
+      wrapper?.removeAttribute("title");
+      element.setAttribute("tabindex", "0");
+      element.setAttribute("role", "button");
+      const inspect = () => {
+        if (box.key) selectGroup(box.key);
+        else {
+          state.group = "__ungrouped__";
+          elements["group-filter"].value = state.group;
+          selectTarget(null);
+        }
+      };
+      element.addEventListener("click", (event) => { if (event.button === 0) inspect(); });
+      element.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); inspect(); } });
+      element.addEventListener("dblclick", () => { void setLayout({ subpipelinesOnly: false }); });
+    }
+    updateOverviewProgress();
   }
 
   function objectTypeLabel(node) {
@@ -709,10 +827,12 @@ const commandHyphenation = (() => {
       const [symbol] = dataKinds[node.objectType];
       const label = objectTypeLabel(node);
       const box = name.getBBox();
+      const textRight = Math.max(...Array.from(element.querySelectorAll("text"))
+        .map((label) => { const bounds = label.getBBox(); return bounds.x + bounds.width; }));
       const ns = svg.namespaceURI;
       const badge = document.createElementNS(ns, "g");
       badge.setAttribute("class", "output-badge");
-      badge.setAttribute("transform", "translate(" + (box.x + box.width + 16) + " " + (box.y + box.height / 2) + ")");
+      badge.setAttribute("transform", "translate(" + (textRight + 16) + " " + (box.y + box.height / 2) + ")");
       const title = document.createElementNS(ns, "title");
       title.textContent = label;
       const pill = document.createElementNS(ns, "rect");
@@ -1136,6 +1256,22 @@ const commandHyphenation = (() => {
       element.classList.toggle("is-group-selected", selected);
       element.setAttribute("aria-pressed", String(selected));
     }
+    if (overview) {
+      const shown = new Set();
+      for (const box of overview.boxes) {
+        const element = overviewElements.get(box.id);
+        const selected = box.key !== null && box.key === state.inspectedGroup;
+        const matches = box.targets.some((target) => matching.has(target.id))
+          || (state.search && !state.group && box.label.toLowerCase().includes(state.search));
+        const visible = !filtering || matches || selected;
+        if (visible) shown.add(box.id);
+        element?.classList.toggle("is-muted", !visible);
+        element?.classList.toggle("is-group-selected", selected);
+        element?.setAttribute("aria-pressed", String(selected));
+      }
+      for (const edge of overview.edges) edgeElements.get(edge.from + "->" + edge.to)
+        ?.classList.toggle("is-muted", !shown.has(edge.from) || !shown.has(edge.to));
+    }
     const filterSummary = elements["filter-summary"];
     filterSummary.textContent = filtering
       ? `${matching.size} of ${nodes.size} displayed targets match; ${state.selected.size} selected`
@@ -1210,7 +1346,18 @@ const commandHyphenation = (() => {
       elements["target-output-class"].hidden = !outputClassLabel;
       elements["target-class-warning"].textContent = node.classWarning || "";
       elements["target-class-warning"].hidden = !node.classWarning;
-      elements["target-status"].textContent = String(node.status || "unknown").replace(/_/g, " ");
+      const displayStatus = globalThis.TarboristGraphModel.graphNodeStatus(node);
+      elements["target-status"].textContent = globalThis.TarboristGraphModel.targetStatusAppearance(displayStatus, graph.graphSource).label;
+      const cancellation = globalThis.TarboristGraphModel.cancellationDescription(node);
+      const cancellationText = [cancellation, node.predictedCancellation ? "Recorded status: " + node.status : ""].filter(Boolean).join("\n");
+      elements["target-status"].title = cancellationText;
+      elements["target-cancellation"].textContent = cancellationText;
+      elements["target-cancellation"].hidden = !cancellationText;
+      const currentStatus = pipelineRun.state === "running"
+        ? globalThis.TarboristGraphModel.graphRunStyles(graph, pipelineRun).states.get(node.id) : undefined;
+      const error = globalThis.TarboristGraphModel.targetErrorDescription(node, currentStatus);
+      elements["target-error"].textContent = error;
+      elements["target-error"].hidden = !error;
       elements["target-group"].textContent = groupPath(node.groupId);
       elements["target-location"].textContent = node.file
         ? `${relativeFile(node.file)}:${node.line || 1}:${node.character || 1}`
@@ -1268,6 +1415,7 @@ const commandHyphenation = (() => {
         layoutDescriptions.push(`${group.label}: ${columns} ${columns === 1 ? "column" : "columns"}${visibleKeys.has(key) ? "" : " (hidden)"}`);
       }
     }
+    if (renderOptions.subpipelinesOnly) layoutDescriptions.unshift("Detailed pins and columns apply when expanded");
     elements["layout-summary"].hidden = !layoutDescriptions.length;
     elements["layout-summary"].textContent = layoutDescriptions.join("; ");
     elements["clear-pins"].hidden = !pinned;
@@ -1292,6 +1440,8 @@ const commandHyphenation = (() => {
       }
       elements["graph-width-result"].textContent = message;
     }
+    elements["subpipelines-only"].setAttribute("aria-pressed", String(Boolean(renderOptions.subpipelinesOnly)));
+    elements["subpipelines-only"].disabled = state.busy;
     elements["flow-direction"].disabled = state.busy;
     if (!state.busy) {
       elements["flow-direction"].value = renderOptions.direction;
@@ -1299,14 +1449,14 @@ const commandHyphenation = (() => {
     const group = fullGroups.get(state.inspectedGroup);
     elements["pin-start"].textContent = `Pin ${startSide}`;
     elements["pin-end"].textContent = `Pin ${endSide}`;
-    elements["pin-start"].disabled = state.busy || !group || renderOptions.startGroup === group.key;
-    elements["pin-end"].disabled = state.busy || !group || renderOptions.endGroup === group.key;
-    elements["clear-group-pin"].disabled = state.busy || !group
+    elements["pin-start"].disabled = state.busy || Boolean(renderOptions.subpipelinesOnly) || !group || renderOptions.startGroup === group.key;
+    elements["pin-end"].disabled = state.busy || Boolean(renderOptions.subpipelinesOnly) || !group || renderOptions.endGroup === group.key;
+    elements["clear-group-pin"].disabled = state.busy || Boolean(renderOptions.subpipelinesOnly) || !group
       || (renderOptions.startGroup !== group.key && renderOptions.endGroup !== group.key);
-    elements["group-columns"].disabled = state.busy || !group;
+    elements["group-columns"].disabled = state.busy || Boolean(renderOptions.subpipelinesOnly) || !group;
     elements["group-columns"].value = group ? renderOptions.groupColumns[group.key] || "" : "";
-    elements["apply-group-width"].disabled = state.busy || !group;
-    elements["clear-group-width"].disabled = state.busy || !group || !renderOptions.groupColumns[group.key];
+    elements["apply-group-width"].disabled = state.busy || Boolean(renderOptions.subpipelinesOnly) || !group;
+    elements["clear-group-width"].disabled = state.busy || Boolean(renderOptions.subpipelinesOnly) || !group || !renderOptions.groupColumns[group.key];
     if (!group) {
       return;
     }
@@ -1331,7 +1481,10 @@ const commandHyphenation = (() => {
         groupId = ancestor.parentId;
       }
     }
-    elements["selected-group-count"].textContent = `${count} displayed ${count === 1 ? "target" : "targets"}, including nested subpipelines.`;
+    const box = overview?.boxes.find((candidate) => candidate.key === group.key);
+    const progress = box && globalThis.TarboristGraphModel.subpipelineProgress(box, pipelineRun, graph.graphSource);
+    elements["selected-group-count"].textContent = `${count} displayed ${count === 1 ? "target" : "targets"}, including nested subpipelines.`
+      + (progress ? ` ${progress.remaining} remaining.` : "");
   }
 
   function setBusy(busy) {
@@ -1367,6 +1520,8 @@ const commandHyphenation = (() => {
   }
 
   function cameraTargets() {
+    if (overview) return [...overviewElements].filter(([id]) => overview.boxes.find((box)=>box.id===id)?.targets
+      .some((target)=>nodeMatchesFilter(target) && (activeRunNodes.has(target.id) || targetReadNames.has(target.name))));
     return [...nodeElements].filter(([id]) => {
       const target = nodes.get(id);
       return nodeMatchesFilter(target) && (activeRunNodes.has(id) || targetReadNames.has(target.name));
@@ -1374,7 +1529,7 @@ const commandHyphenation = (() => {
   }
 
   function cameraActivityKey(targets) {
-    return JSON.stringify(targets.map(([id]) => nodes.get(id).name).sort());
+    return JSON.stringify(targets.map(([id]) => nodes.get(id)?.name || id).sort());
   }
 
   function cancelActivityTween() {
@@ -1567,7 +1722,8 @@ const commandHyphenation = (() => {
     const options = { ...renderOptions, ...changes };
     const sameWidths = Object.keys(options.groupColumns).length === Object.keys(renderOptions.groupColumns).length
       && Object.entries(options.groupColumns).every(([key, columns]) => renderOptions.groupColumns[key] === columns);
-    if (state.busy || (sameWidths && ["direction", "startGroup", "endGroup", "graphWidth"].every((key) => options[key] === renderOptions[key]))) {
+    if (state.busy || (sameWidths && ["direction", "startGroup", "endGroup", "graphWidth"].every((key) => options[key] === renderOptions[key])
+      && Boolean(options.subpipelinesOnly) === Boolean(renderOptions.subpipelinesOnly))) {
       return;
     }
     await updateGraph(upstreamTargets.slice(), options, "layout");
@@ -1610,7 +1766,8 @@ const commandHyphenation = (() => {
     if (vscode) {
       vscode.postMessage(action === "filter" ? { type: "setUpstreamFilter", names } : {
         type: "setLayout", direction: nextOptions.direction, startGroup: nextOptions.startGroup,
-        endGroup: nextOptions.endGroup, groupColumns: nextOptions.groupColumns, graphWidth: nextOptions.graphWidth
+        endGroup: nextOptions.endGroup, groupColumns: nextOptions.groupColumns, graphWidth: nextOptions.graphWidth,
+        subpipelinesOnly: Boolean(nextOptions.subpipelinesOnly)
       });
       return;
     }
@@ -1678,6 +1835,8 @@ const commandHyphenation = (() => {
     nodeElements.clear();
     edgeElements.clear();
     groupElements.clear();
+    overviewElements.clear();
+    overview = null;
     finishPan();
     elements["pipeline-summary"].textContent = `${relativeFile(graph.rootFile)} / ${upstreamTargets.length ? `${nodes.size} of ${fullGraph.nodes.length}` : nodes.size} targets / ${graph.edges.length} dependencies / ${groups.size} subpipelines`;
     elements["empty-graph"].hidden = nodes.size > 0;
@@ -1686,9 +1845,16 @@ const commandHyphenation = (() => {
     legend.hidden = nodes.size === 0;
     legend.replaceChildren();
     if (nodes.size) {
-      for (const status of new Set(graph.nodes.map((node) => node.status))) {
+      for (const status of new Set(graph.nodes.map(globalThis.TarboristGraphModel.graphNodeStatus))) {
         const { label, color } = globalThis.TarboristGraphModel.targetStatusAppearance(status, graph.graphSource);
         legend.append(graphLegendItem(label, color));
+      }
+      if (graph.nodes.some((node) => node.cancelGuard)) {
+        const guardLegend = document.createElement("span");
+        guardLegend.className = "legend-item";
+        guardLegend.textContent = "? Cancellation guard";
+        guardLegend.title = "Hover over the target to see whether its guard resolves statically.";
+        legend.append(guardLegend);
       }
       legend.append(graphLegendItem("Completed this run", "#DCF0E2", "legend-run-completed"),
         graphLegendItem("Up to date (skipped)", "#D4E8FF", "legend-run-cached"));
@@ -1734,6 +1900,10 @@ const commandHyphenation = (() => {
     svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
     svg.setAttribute("aria-label", upstreamTargets.length ? `Upstream dependencies of ${upstreamTargets.join(", ")}` : "Pipeline targets");
     elements["zoom-level"].textContent = "100%";
+    if (renderOptions.subpipelinesOnly) {
+      mountOverview();
+      svg.setAttribute("aria-label", "Subpipeline dependency overview");
+    }
     for (const element of svg.querySelectorAll(".node")) {
       const title = element.querySelector("title");
       const id = element.dataset.targetId || title?.textContent;
@@ -1751,13 +1921,7 @@ const commandHyphenation = (() => {
       const node = nodes.get(id);
       element.dataset.targetId = id;
       element.setAttribute("aria-label", `Inspect target ${node.name}`);
-      const details = [node.description,
-        node.name, String(node.status || "unknown").replace(/_/g, " "),
-        node.file && `${relativeFile(node.file)}:${node.line || 1}`].filter(Boolean);
-      if (title) title.textContent = details.join("\n");
-      if (node.description || node.objectType) {
-        element.setAttribute("aria-description", [node.description, objectTypeLabel(node), node.classWarning].filter(Boolean).join(" "));
-      }
+      updateTargetTooltip(node, element);
       element.setAttribute("aria-haspopup", "menu");
       element.setAttribute("aria-expanded", "false");
       element.setAttribute("aria-controls", "target-context-menu");
@@ -2015,6 +2179,9 @@ const commandHyphenation = (() => {
     state.inspectedGroup = null;
     updateSelection();
   });
+  elements["subpipelines-only"].addEventListener("click", () => {
+    void setLayout({ subpipelinesOnly: !renderOptions.subpipelinesOnly });
+  });
   elements["flow-direction"].addEventListener("change", (event) => {
     void setLayout({ direction: event.target.value });
   });
@@ -2072,6 +2239,35 @@ const commandHyphenation = (() => {
   });
   elements["show-all"].addEventListener("click", () => { void setUpstreamFilter([]); });
   const graphAppearance = elements["graph-appearance"];
+  // Anchor to the summary without clipping the popover inside the graph pane.
+  // Prefer opening below, flip above if that gives more room, and scroll only
+  // when the menu cannot fit in the available viewport.
+  function positionAppearanceOptions() {
+    if (!graphAppearance.open) return;
+    const menu = elements["appearance-options"];
+    const anchor = graphAppearance.querySelector("summary").getBoundingClientRect();
+    const margin = 8, gap = 6;
+    if (anchor.bottom <= 0 || anchor.top >= window.innerHeight) {
+      graphAppearance.open = false;
+      return;
+    }
+    const below = Math.max(0, window.innerHeight - margin - anchor.bottom - gap);
+    const above = Math.max(0, anchor.top - gap - margin);
+    const width = menu.getBoundingClientRect().width;
+    const naturalHeight = menu.scrollHeight + menu.offsetHeight - menu.clientHeight;
+    const opensAbove = naturalHeight > below && above > below;
+    menu.style.maxHeight = `${opensAbove ? above : below}px`;
+    menu.style.left = `${Math.max(margin, Math.min(anchor.right - width, window.innerWidth - width - margin))}px`;
+    menu.style.top = `${opensAbove ? anchor.top - gap - menu.getBoundingClientRect().height : anchor.bottom + gap}px`;
+  }
+  graphAppearance.addEventListener("toggle", positionAppearanceOptions);
+  window.addEventListener("resize", positionAppearanceOptions);
+  document.addEventListener("scroll", (event) => {
+    if (!elements["appearance-options"].contains(event.target)) positionAppearanceOptions();
+  }, true);
+  const appearanceResizeObserver = new ResizeObserver(positionAppearanceOptions);
+  appearanceResizeObserver.observe(elements["appearance-options"]);
+  appearanceResizeObserver.observe(graphAppearance);
   document.addEventListener("pointerdown", (event) => {
     if (graphAppearance.open && !graphAppearance.contains(event.target)) graphAppearance.open = false;
   });
