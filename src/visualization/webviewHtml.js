@@ -80,6 +80,7 @@ function getPipelineGraphHtml({
     <div class="header-actions" aria-label="Graph actions">
       <button id="flow-animation" type="button" aria-pressed="true" title="Show moving dots along dependency edges">Flow dots</button>
       <button id="live-refresh" type="button" hidden aria-pressed="false" title="Rescan this pipeline every 10 seconds without running targets">Live refresh</button>
+      <button id="subpipelines-only" type="button" aria-pressed="${Boolean(renderOptions.subpipelinesOnly)}" title="Collapse the graph to subpipelines and their dependencies">Subpipelines only</button>
       ${canRecordTypes ? '<button id="record-types" type="button" title="Read selected stored targets in Positron to record their types">Record types</button>' : ""}
       <button id="refresh" type="button" title="Rebuild the graph from the current pipeline">Refresh</button>
       <button id="export-dot" type="button" title="Export Graphviz source">Export DOT</button>
@@ -108,7 +109,7 @@ function getPipelineGraphHtml({
         <div class="appearance-actions">
           <details id="graph-appearance" class="graph-appearance">
             <summary>Graph appearance</summary>
-            <div class="appearance-options" role="group" aria-label="Graph appearance">
+            <div class="appearance-options" id="appearance-options" role="group" aria-label="Graph appearance">
               <label for="flow-direction">Flow
                 <select id="flow-direction">
                   <option value="LR">Left to right</option>
@@ -206,6 +207,8 @@ function getPipelineGraphHtml({
             <button id="upstream-only" class="primary-button" type="button" title="Keep all selected targets and the union of their transitive dependencies">Upstream only</button>
           </section>
           <div class="target-heading"><h2 id="target-name"></h2><span id="target-status" class="status-badge"></span></div>
+          <p id="target-cancellation" class="target-cancellation" hidden></p>
+          <pre id="target-error" class="target-error" hidden></pre>
           <dl class="target-facts">
             <dt>Subpipeline</dt><dd id="target-group"></dd>
             <dt>Source</dt><dd id="target-location" class="source-location"></dd>
@@ -263,11 +266,13 @@ function getPipelineGraphHtml({
     <section>
       <h3>Reading the graph</h3>
       <p id="analysis-note"></p>
+      <p>A small ? marks a <code>tar_cancel()</code> guard. Gray predicted-canceled boxes are targets with a statically true guard and their downstream dependencies. These are source-based predictions, not observed executions; unresolved guards retain normal colors.</p>
       <p>Arrows point from an input to the target that depends on it. Yellow stripes show a dispatch, which may still be waiting for a worker. Green shows a reported start or completion; red shows a recorded error. The newest targets versions generally report dispatch and completion without a separate start event.</p>
     </section>
     <section>
       <h3>Navigation and selection</h3>
       <p>Drag the background or hold Space and drag from a target to pan. Scroll to zoom. When the graph has focus, use +, −, or 0 to zoom in, zoom out, or fit.</p>
+      <p>Subpipelines only, next to Live refresh, collapses each top-level subpipeline into a box with its remaining target count and links between dependent groups. Ungrouped targets receive their own box. Turn it off to restore the detailed graph and your layout choices.</p>
       <p>Follow active targets in Graph appearance frames dispatched and running targets, plus any highlighted target reads. Manual panning, zooming or Fit pauses following until the shown activity changes. Reduced motion skips the animation.</p>
       <p>Shift-click to add or remove targets. Upstream only keeps the selection and all its dependencies. Exports use the displayed graph.</p>
       <p>Right-click a target to open its definition. With a target focused, press Shift+F10 for the same menu.</p>

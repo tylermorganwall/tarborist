@@ -993,3 +993,27 @@ test("render failures are reported through the registered command", async (t) =>
   assert.deepEqual(h.state.logs, h.state.errors);
   assert.equal(h.state.panels[0].htmlWrites.length, 0);
 });
+
+test("subpipeline-only view preserves detailed layout and target-filter state", async (t) => {
+  const h=loadPanelHarness(async dot=>`<svg xmlns="http://www.w3.org/2000/svg"><desc>${Buffer.from(dot).toString("base64")}</desc></svg>`);
+  t.after(()=>h.controller.dispose());
+  h.manager.indices.set(h.root,createBranchingIndex());
+  await h.controller.open();
+  const entry=h.controller.panels.get(h.root);
+  const startGroup=entry.graph.groups.find(g=>g.label==="targets_inputs").key;
+  const layout={direction:"TB",startGroup,endGroup:null,groupColumns:{},graphWidth:1600};
+  await entry.panel.post({type:"setLayout",...layout,subpipelinesOnly:true});
+  assert.equal(entry.renderOptions.subpipelinesOnly,true);
+  assert.equal(entry.viewGraph.nodes.length,6);
+  assert.match(entry.dot,/summary_\d+ -> summary_\d+/);
+  await entry.panel.post({type:"setUpstreamFilter",names:["result"]});
+  assert.equal(entry.renderOptions.subpipelinesOnly,true);
+  assert.deepEqual(entry.viewGraph.upstreamTargets,["result"]);
+  await h.controller.render(h.root,createBranchingIndex());
+  assert.equal(entry.renderOptions.subpipelinesOnly,true);
+  await entry.panel.post({type:"setLayout",...layout,subpipelinesOnly:false});
+  assert.deepEqual(entry.renderOptions,layout);
+  assert.match(entry.dot,/label="result"/);
+  assert.deepEqual(entry.viewGraph.upstreamTargets,["result"]);
+  assert.doesNotMatch(entry.dot,/summary_\d+ ->/);
+});

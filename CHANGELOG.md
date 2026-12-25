@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.27.2
+
+- Display live progress donuts above collapsed subpipelines, with green newly completed targets, blue up-to-date targets, and white remaining work. Cancellations are excluded from eligible work.
+
+## 0.27.1
+
+- Move Subpipelines only alongside Live refresh and compact the Graph appearance popover, which expands to the available viewport and scrolls only when needed.
+
+## 0.27.0
+
+- Show recorded target errors in hover and the inspector.
+- Add a Subpipelines only graph view with deduplicated cross-group links and live remaining-target counts.
+
+## 0.26.0
+
+- Mark `tar_cancel()` guards with a question mark and conservatively gray out statically predicted cancellations and downstream targets, without executing R.
+
 ## 0.25.2
 
 - Allow custom factory mappings to declare a fixed list of generated targets and internal dependencies, including optional output classes.

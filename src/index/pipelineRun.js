@@ -76,11 +76,13 @@ function summarizeRun(progress, coordinator, observedStart) {
   const done = new Set();
   const completed = new Set();
   const skipped = new Set();
+  const canceled = new Set();
   for (const [name, row] of latest) {
     const target = row.parent || name;
     if (row.state === "dispatched" || row.state === "started") dispatched.add(target);
     else if (active.has(row.state)) executing.add(target);
     else if (["errored", "error"].includes(row.state)) errored.add(target);
+    else if (!row.parent && ["canceled", "cancelled"].includes(row.state)) canceled.add(name);
     else if (!row.parent && ["completed", "built", "skipped"].includes(row.state)) {
       done.add(name);
       if (row.state === "skipped") skipped.add(name);
@@ -91,7 +93,8 @@ function summarizeRun(progress, coordinator, observedStart) {
   const activeNames = [...executing, ...dispatched];
   const recorded = {
     executing: [...executing], dispatched: [...dispatched], errored: [...errored],
-    done: [...done], completed: [...completed], skipped: [...skipped]
+    done: [...done], completed: [...completed], skipped: [...skipped],
+    ...(canceled.size ? { canceled: [...canceled] } : {})
   };
   // A long-lived interactive R session can remain alive after tar_make().
   if (!activeNames.length) return { state: "idle", active: [], ...recorded };
