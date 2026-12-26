@@ -2,7 +2,7 @@
 
 const path = require("node:path");
 const vscode = require("vscode");
-const { getTargetLocation } = require("../targetLocation");
+const { getTargetLocation, isValidTargetLocation } = require("../targetLocation");
 
 const EXTENSION_ID = "tylermorganwall.tarborist";
 
@@ -106,16 +106,14 @@ async function openTargetDefinition(indexManager, name, { pipelineRoot, pipeline
     return false;
   }
   const location = getTargetLocation(target);
-  const start = location.range?.start;
-  if (typeof location.file !== "string" || !path.isAbsolute(location.file)
-    || !Number.isSafeInteger(start?.line) || start.line < 0
-    || !Number.isSafeInteger(start?.character) || start.character < 0) {
+  if (!isValidTargetLocation(location)) {
     await vscode.window.showInformationMessage(`Target "${name}" has no indexed source location to open.`);
     return false;
   }
 
   const document = await vscode.workspace.openTextDocument(vscode.Uri.file(location.file));
   const editor = await vscode.window.showTextDocument(document, { preview: false });
+  const start = location.range.start;
   const position = new vscode.Position(start.line, start.character);
   editor.selection = new vscode.Selection(position, position);
   editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);

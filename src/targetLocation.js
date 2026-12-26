@@ -1,7 +1,8 @@
 "use strict";
 
-// Keep navigation destinations consistent across definition, hover, and symbol
-// providers, especially for generated tar_map() targets.
+const path = require("node:path");
+
+// Keep editor, graph, and console navigation consistent for generated targets.
 function getTargetLocation(target) {
   if (target && target.generated && target.generator) {
     return {
@@ -16,6 +17,14 @@ function getTargetLocation(target) {
   };
 }
 
+function isValidTargetLocation(location) {
+  const start = location.range?.start;
+  return typeof location.file === "string" && path.isAbsolute(location.file)
+    && Number.isSafeInteger(start?.line) && start.line >= 0
+    && Number.isSafeInteger(start?.character) && start.character >= 0;
+}
+
 module.exports = {
-  getTargetLocation
+  getTargetLocation,
+  isValidTargetLocation
 };

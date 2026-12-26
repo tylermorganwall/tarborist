@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Click indexed target names in the Positron R Console to open their definitions or `tar_map()` calls on builds with the Console link provider API.
+
 ## 0.27.2
 
 - Display live progress donuts above collapsed subpipelines, with green newly completed targets, blue up-to-date targets, and white remaining work. Cancellations are excluded from eligible work.

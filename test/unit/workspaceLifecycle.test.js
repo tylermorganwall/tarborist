@@ -11,6 +11,21 @@ const { isPathInside } = require("../../src/util/paths");
 
 const uri = (file) => ({ scheme: "file", fsPath: file });
 
+function loadWithMocks(filename, mock, parserOverride = {}) {
+  const instance = new Module(filename, module);
+  instance.filename = filename;
+  instance.paths = module.paths;
+  const localRequire = Module.createRequire(filename);
+  instance.require = (name) => {
+    if (name === "vscode") { return mock; }
+    if (name === "../parser/treeSitter") { return { ...parser, ...parserOverride }; }
+    if (name === "../util/vscode") { return { toVsCodeDiagnostic: (value) => value }; }
+    return localRequire(name);
+  };
+  instance._compile(fs.readFileSync(filename, "utf8"), filename);
+  return instance.exports;
+}
+
 function workspace(t, parserOverride = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "tarborist-lifecycle-"));
   const events = {};
@@ -69,19 +84,8 @@ function workspace(t, parserOverride = {}) {
       return { dispose() {} };
     };
   }
-  const filename = require.resolve("../../src/index/workspaceIndex");
-  const instance = new Module(filename, module);
-  instance.filename = filename;
-  instance.paths = module.paths;
-  const localRequire = Module.createRequire(filename);
-  instance.require = (name) => {
-    if (name === "vscode") { return mock; }
-    if (name === "../parser/treeSitter") { return { ...parser, ...parserOverride }; }
-    if (name === "../util/vscode") { return { toVsCodeDiagnostic: (value) => value }; }
-    return localRequire(name);
-  };
-  instance._compile(fs.readFileSync(filename, "utf8"), filename);
-  const manager = new instance.exports.WorkspaceIndexManager({ appendLine: (line) => logs.push(line), dispose() {} });
+  const { WorkspaceIndexManager } = loadWithMocks(require.resolve("../../src/index/workspaceIndex"), mock, parserOverride);
+  const manager = new WorkspaceIndexManager({ appendLine: (line) => logs.push(line), dispose() {} });
   const write = (relative, text) => {
     const file = path.join(root, relative);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -246,6 +250,59 @@ test("shared and initially missing imports refresh all owning roots", async (t) 
   assert.ok(w.manager.indices.get(a).targets.has("alpha"));
   assert.ok(w.manager.indices.get(b).targets.has("alpha"));
   assert.equal(w.manager.getPipelineRootForUri(uri(shared)), a);
+  assert.equal(w.manager.getPipelineRootForUri(uri(shared), { requireUnique: true }), null);
+});
+
+test("a shared import inside a pipeline cannot select a unique console root", async (t) => {
+  const w = workspace(t);
+  const shared = w.write("part.R", "part <- list(tar_target(alpha, 1))");
+  w.write("_targets.R", 'source("part.R")\nlist(part)');
+  const nested = w.write("nested/_targets.R", 'source("../part.R")\nlist(part)');
+  await w.manager.refreshWorkspace(w.root);
+  await w.manager.refreshWorkspace(path.dirname(nested));
+  assert.equal(w.manager.getPipelineRootForUri(uri(shared)), w.root);
+  assert.equal(w.manager.getPipelineRootForUri(uri(shared), { requireUnique: true }), null);
+});
+
+test("console links follow the configured pipeline script across a settings change", async (t) => {
+  const w = workspace(t);
+  const standard = w.write("_targets.R", "list(tar_target(result, 1))");
+  const daily = w.write("_targets_daily.R", 'list(\n  tar_custom_group(result, "daily")\n)');
+  const settings = {
+    pipelineScript: "_targets.R",
+    targetFactoryMappings: {
+      tar_custom_group: {
+        parameters: ["name", "config"], name: "name", outputs: [{ suffix: "_prepare" }, { suffix: "" }]
+      }
+    }
+  };
+  w.mock.workspace.getConfiguration = () => ({ get: (key, fallback) => settings[key] ?? fallback });
+  await w.manager.activate(w.context);
+  const { registerConsoleLinkProvider } = loadWithMocks(require.resolve("../../src/providers/consoleLinkProvider"), w.mock);
+  let provider;
+  registerConsoleLinkProvider(w.context, w.manager, {
+    window: {
+      registerConsoleLinkProvider(_language, value) {
+        provider = value;
+        return { dispose() { provider = null; } };
+      }
+    }
+  });
+  const links = (sessionId = "r1") => provider.provideConsoleLinks({
+    languageId: "r", sessionId, line: "result result_prepare"
+  });
+  assert.deepEqual(links().map((link) => link.target.fsPath), [standard]);
+  settings.pipelineScript = "_targets_daily.R";
+  assert.deepEqual(links(), []);
+  w.events.onDidChangeConfiguration({ affectsConfiguration: (key) => key === "tarborist.pipelineScript" });
+  await w.manager.refreshPromises.get(w.root);
+  assert.deepEqual(links().map(({ target, line }) => [target.fsPath, line]), [[daily, 2], [daily, 2]]);
+
+  const nested = w.write("nested/_targets_daily.R", "list(tar_target(result, 2))");
+  await w.manager.refreshWorkspace(path.dirname(nested));
+  w.mock.window.activeTextEditor = { document: { uri: uri(nested) } };
+  assert.deepEqual(links("r2").map((link) => link.target.fsPath), [nested]);
+  assert.equal(links()[0].target.fsPath, daily);
 });
 
 test("Quarto file and directory dependencies are tracked, including new documents", async (t) => {
