@@ -219,17 +219,21 @@ class WorkspaceIndexManager {
     return path.join(root, this.getPipelineScriptName(vscode.Uri.file(root)));
   }
 
-  getPipelineRootForUri(uri) {
+  getPipelineRootForUri(uri, { requireUnique = false } = {}) {
     if (this.disposed || !uri || uri.scheme !== "file") {
       return null;
     }
     const workspaceRoot = this.getWorkspaceRoot(uri);
     const nearest = workspaceRoot && findNearestTargetsRoot(uri.fsPath, workspaceRoot, this.getPipelineScriptName(uri));
-    if (nearest) {
+    if (nearest && !requireUnique) {
       return nearest;
     }
-    // Shared sources may live outside the directory containing _targets.R.
-    return [...this.getDependentRoots(uri.fsPath)].filter((root) => this.isActiveRoot(root)).sort()[0] || null;
+    // Even a file inside one pipeline can be imported by another.
+    const candidates = this.getDependentRoots(uri.fsPath);
+    if (nearest) candidates.add(nearest);
+    const roots = [...candidates].filter((root) => this.isActiveRoot(root));
+    if (requireUnique && roots.length > 1) return null;
+    return roots.sort()[0] || null;
   }
 
   async getIndexForUri(uri) {
